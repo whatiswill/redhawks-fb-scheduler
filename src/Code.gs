@@ -210,11 +210,15 @@ function autoFillGame_(model, g, counts) {
   var byName = {};
   need.forEach(function (sp) { byName[sp.name.toLowerCase()] = sp; });
 
-  // 1. people locked to their stand, 2. everyone else with a home spot
+  // 1. people locked to their stand, 2. everyone else with a home spot.
+  //    When more people share a home spot than it needs (e.g. 14 Food Runners for 6 spots),
+  //    whoever has worked the fewest games so far goes first, not whoever is higher on the sheet.
   [true, false].forEach(function (lockedPass) {
-    model.staff.forEach(function (p, i) {
-      if (!!p.locked !== lockedPass || !p.home) return;
-      var sp = byName[p.home.toLowerCase()];
+    var order = [];
+    model.staff.forEach(function (p, i) { if (!!p.locked === lockedPass && p.home) order.push(i); });
+    order.sort(function (a, b) { return counts[a] - counts[b] || a - b; });
+    order.forEach(function (i) {
+      var sp = byName[model.staff[i].home.toLowerCase()];
       if (sp && room(sp) > 0 && canWork_(model, i, g, sp)) put(i, sp);
     });
   });

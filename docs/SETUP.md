@@ -52,7 +52,7 @@ Anything else shows up under **Check for problems** so you can fix it. To teach 
 ## How auto-fill decides
 
 1. People locked to their stand get it whenever they're available.
-2. Everyone else with a home spot gets it if they're available and it has room.
+2. Everyone else with a home spot gets it if they're available and it has room. When more people share a home spot than it needs (for example Food Runners), whoever has worked the fewest games so far goes first.
 3. Remaining open spots are filled hardest-first (the spot with the fewest people who could work it), picking whoever prefers that spot, then alternates, then whoever has worked the fewest games so far.
 4. Nobody is ever placed where they said they won't work, on a game they marked N, or in a role they can't do.
 5. Anything you've already typed in a cell (including OFF) is left alone.
