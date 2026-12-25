@@ -37,6 +37,8 @@ check(C.knownSpots_(m, null).length === 0 && C.knownSpots_(m, 'Kona').length ===
 // Day of the week next to the date.
 check(C.weekday_('5/7/2027') === 'Fri', 'weekday_ 5/7/2027 gave ' + C.weekday_('5/7/2027'));
 check(C.weekday_('9/5/2027') === 'Sun', 'weekday_ 9/5/2027 gave ' + C.weekday_('9/5/2027'));
+check(C.weekday_('Fri 5/7/2027') === 'Fri', 'weekday_ Fri 5/7/2027 gave ' + C.weekday_('Fri 5/7/2027'));
+check(C.weekday_('Tue 5/5/2026') === 'Tue', 'weekday_ Tue 5/5/2026 gave ' + C.weekday_('Tue 5/5/2026'));
 check(C.weekday_('May 7') === '', 'weekday_ should be blank for dates it cannot read');
 
 if (fails) { console.error(fails + ' staff page check(s) failed'); process.exit(1); }

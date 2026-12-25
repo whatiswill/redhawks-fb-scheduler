@@ -683,9 +683,9 @@ function findStaff_(m, name, code) {
   throw new Error('Name not found. Ask Will to add you.');
 }
 
-/** "5/8/2027" -> "Sat". '' when the date isn't in that form. */
+/** "5/8/2027" or "Sat 5/8/2027" -> "Sat". '' when the date isn't in that form. */
 function weekday_(dateText) {
-  var m = String(dateText || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  var m = String(dateText || '').trim().match(/^(?:[A-Za-z]{3,9}\.?,?\s+)?(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   if (!m) return '';
   return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(+m[3], +m[1] - 1, +m[2]).getDay()];
 }
@@ -707,7 +707,8 @@ function apiStaffMe(name, code) {
     spots: uniq_(m.spots.map(function (s) { return s.name; })),
     wont: p.wont, prefers: p.prefers,
     games: m.gameRows.map(function (r, g) {
-      return { label: m.labels[g], day: weekday_(r[0]), pitch: r[1], report: r[2], promo: r[3], avail: m.avail[i][g], shift: m.grid[i][g], cell: cellAt_(m, i, g) };
+      return { label: m.labels[g], day: /^[A-Za-z]/.test(m.labels[g]) ? '' : weekday_(r[0]),   // the Games tab may already write "Fri 5/7/2027"
+        pitch: r[1], report: r[2], promo: r[3], avail: m.avail[i][g], shift: m.grid[i][g], cell: cellAt_(m, i, g) };
     })
   };
 }
