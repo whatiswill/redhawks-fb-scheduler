@@ -29,9 +29,26 @@ After changing the code later, use **Deploy > Manage deployments > Edit (pencil)
 | Availability | Y or N per person per game. Staff fill this in from their phones. |
 | Staff | Home spot, "only works home spot" (grandfathered), roles they can work, spots they won't work, spots they prefer, phone. |
 | Spots | Every stand and how many people it needs. "Party deck" spots only count when the deck is sold. |
-| Games | Home schedule. Swap in the 2027 dates here when you have them; everything else follows. |
+| Games | Home schedule. Don't paste a new season over it: use **Start a new season** below, so old marks don't slide onto new dates. |
 
 Rows on Schedule, Availability and Staff line up by position. Add new people at the bottom of Staff, then run **RedHawks Scheduler > Add rows for new staff**.
+
+## Starting a new season
+
+Schedule and Availability line up with Games by position: column D is the first game on Games, column E the second, and so on. If you paste next year's games over this year's, every old mark slides onto a different date. So do it in one step:
+
+1. Add a tab named exactly **New games**. Paste next season's games into it from A1, in the same four columns as Games (Date, First pitch, Staff report, Opponent / promotion), one game per row. A header row is fine. The 2027 list is ready to paste.
+2. Choose **RedHawks Scheduler > Start a new season (saves a copy first)**. It checks the new games (real dates, in order, and later than this season), then shows what will happen.
+3. Type `NEW SEASON` and press OK.
+
+What it does, in this order:
+- Saves every tab of the current season into a new Google Sheet in your Drive, named like "RedHawks F&B Scheduler - 2026 season (saved 2026-12-25)", and checks the copy matches. If it doesn't, nothing is emptied.
+- Empties the game columns of Schedule (shifts, party deck sales, open spots) and Availability (every Y/N). Names in columns A to C stay.
+- Puts the new games on Games, writes the new dates across the top of Schedule and Availability, and refreshes the open-spots row.
+- Closes the old availability form and renames its answers tab (for example "2026 answers (old) 1"), because its game numbers point at the old dates. Make a new form afterwards.
+- Adds a line to a **Past seasons** tab with a link to the saved copy, and removes the New games tab.
+
+Staff and Spots are not touched: names, home spots, locked stands, no-gos, preferences and phones carry over. This only runs from the sheet menu, never from the web app or the staff link.
 
 ## What you can type in a Schedule cell
 
