@@ -38,6 +38,8 @@ function onOpen() {
     .addSeparator()
     .addItem('Add rows for new staff', 'menuSyncRows')
     .addItem('Set admin PIN for the web app', 'menuSetPin')
+    .addSeparator()
+    .addItem('Start a new season (saves a copy first)', 'menuNewSeason')
     .addToUi();
 }
 
@@ -465,6 +467,210 @@ function menuSyncRows() { runSafely_(function () {
   }
   ss.toast('Schedule and Availability now have a row for each of the ' + n + ' staff. Add new people at the bottom of Staff so existing rows stay lined up.', 'Rows', 8);
 }); }
+
+/* ---------- new season ----------
+ * Schedule and Availability line up with Games by position (column D = first game on Games).
+ * Pasting next year's games over this year's would quietly move every mark to a different date,
+ * so moving to a new season is one step that:
+ *   1. checks the new games on a "New games" tab (same 4 columns as Games),
+ *   2. saves every tab of this season into a new Google Sheet in your Drive, and checks the copy,
+ *   3. only then empties the game columns of Schedule and Availability, puts the new games on Games,
+ *      rewrites the date headers, and closes the old availability form.
+ * Staff and Spots are not touched. Nothing is cleared if the copy fails or doesn't match.
+ * Menu only: the web app can't run it (getUi() throws there).
+ */
+var NEW_GAMES_TAB = 'New games';
+var PAST_SEASONS_TAB = 'Past seasons';
+var NEW_SEASON_WORD = 'NEW SEASON';
+
+/** "Fri 5/7/2027", "5/7/2027" or a Date -> {y, m, d, day:'Fri', md:'5/7'}. null if it isn't a date. */
+function gameDate_(v) {
+  var y, mo, d;
+  if (Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v)) { y = v.getFullYear(); mo = v.getMonth() + 1; d = v.getDate(); }
+  else {
+    var m = String(v || '').trim().match(/^(?:[A-Za-z]{3,9}\.?,?\s+)?(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (!m) return null;
+    mo = +m[1]; d = +m[2]; y = +m[3];
+  }
+  var dt = new Date(y, mo - 1, d);
+  if (dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+  return { y: y, m: mo, d: d, t: dt.getTime(), day: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dt.getDay()], md: mo + '/' + d };
+}
+
+/** Season name from its game dates: the most common year, e.g. "2026". */
+function seasonLabel_(dates) {
+  var n = {}, best = '';
+  dates.forEach(function (v) { var g = gameDate_(v); if (g) { n[g.y] = (n[g.y] || 0) + 1; if (!best || n[g.y] > n[best]) best = String(g.y); } });
+  return best;
+}
+
+/**
+ * Checks the rows of the New games tab (Date | First pitch | Staff report | Opponent / promotion, no header).
+ * oldDates: this season's dates, so the same season can't be loaded twice by mistake.
+ * Returns { rows, label, first, last, errors[] }.
+ */
+function checkNewGames_(rows, oldDates) {
+  var out = [], errors = [], dates = [];
+  rows.forEach(function (r, k) {
+    if (!r.some(function (x) { return String(x).trim() !== ''; })) return;     // blank row
+    if (k === 0 && /date/i.test(String(r[0]))) return;                          // header row pasted too
+    var g = gameDate_(r[0]);
+    if (!g) { errors.push('Row ' + (k + 1) + ': "' + r[0] + '" is not a date like Fri 5/7/2027.'); return; }
+    if (dates.length && g.t < dates[dates.length - 1].t) errors.push('Row ' + (k + 1) + ': ' + r[0] + ' comes before the row above it. Keep games in date order.');
+    dates.push(g); out.push(r.slice(0, 4));
+  });
+  if (!out.length && !errors.length) errors.push('The ' + NEW_GAMES_TAB + ' tab has no games on it.');
+  var oldLast = null;
+  (oldDates || []).forEach(function (v) { var g = gameDate_(v); if (g && (!oldLast || g.t > oldLast.t)) oldLast = g; });
+  if (oldLast && dates.length && dates[0].t <= oldLast.t) {
+    errors.push('The new games start ' + dates[0].md + '/' + dates[0].y + ', but this season runs until ' + oldLast.md + '/' + oldLast.y +
+      '. These look like this season\'s games, so nothing was changed.');
+  }
+  return { rows: out, label: seasonLabel_(dates.map(function (g) { return g.md + '/' + g.y; })),
+    first: dates[0], last: dates[dates.length - 1], errors: errors };
+}
+
+/** Schedule header (rows 1-5) and Availability header (row 1) for one Games row. */
+function gameHeader_(row) {
+  var g = gameDate_(row[0]);
+  return { date: g ? g.md : String(row[0]), day: g ? g.day : '', pitch: row[1], report: row[2], promo: row[3] };
+}
+
+function menuNewSeason() { runSafely_(function () {
+  var ui = SpreadsheetApp.getUi();          // first: throws in the web app, before anything is read or changed
+  var ss = ss_();
+  var m = load_();
+  var newSh = ss.getSheetByName(NEW_GAMES_TAB);
+  if (!newSh) {
+    throw new Error('First add a tab named "' + NEW_GAMES_TAB + '" and paste next season\'s games into it from A1: ' +
+      'Date | First pitch | Staff report | Opponent / promotion, one game per row. Then run this again.');
+  }
+  var oldDates = m.gameRows.map(function (r) { return r[0]; });
+  var chk = checkNewGames_(newGamesRows_(newSh), oldDates);
+  if (chk.errors.length) throw new Error('Nothing was changed.\n\n' + chk.errors.slice(0, 10).join('\n'));
+  var oldLabel = seasonLabel_(oldDates) || 'this';
+  var r = ui.prompt('Start the ' + chk.label + ' season?',
+    'This will:\n' +
+    '1. Save a copy of the whole ' + oldLabel + ' season (' + m.nGames + ' games' +
+      (m.nGames ? ', ' + m.labels[0] + ' to ' + m.labels[m.nGames - 1] : '') + ') as a new file in your Google Drive.\n' +
+    '2. Then empty every shift, party deck and open-spots cell on Schedule, and every Y/N on Availability.\n' +
+    '3. Put the ' + chk.rows.length + ' games from the "' + NEW_GAMES_TAB + '" tab (' + chk.first.day + ' ' + chk.first.md +
+      ' to ' + chk.last.day + ' ' + chk.last.md + '/' + chk.last.y + ') on Games.\n' +
+    '4. Close the old availability form, so make a new one after this.\n\n' +
+    'Staff (' + m.staff.length + ' people, home spots, no-gos, phones) and Spots (' + m.spots.length + ') stay as they are.\n' +
+    'If the copy can\'t be made, nothing is emptied.\n\n' +
+    'Type ' + NEW_SEASON_WORD + ' to go ahead.', ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK || r.getResponseText().trim().toUpperCase() !== NEW_SEASON_WORD) {
+    ui.alert('Nothing was changed.');
+    return;
+  }
+  var res = withLock_(function () { return startNewSeason_(ss, oldLabel, chk); });
+  ui.alert('The ' + chk.label + ' season is ready',
+    'The ' + oldLabel + ' season is saved here (also listed on the "' + PAST_SEASONS_TAB + '" tab):\n' + res.url + '\n\n' +
+    'Next:\n- Check the Games tab and the dates across the top of Schedule.\n' +
+    '- Run "Create availability form" (or send staff the phone page) so everyone fills in ' + chk.label + '.\n' +
+    (res.closedForm ? '- The old form is closed and its answers tab was renamed "' + res.oldResponses + '".\n' : ''),
+    ui.ButtonSet.OK);
+}); }
+
+function newGamesRows_(sh) {
+  var last = lastRowIn_(sh, 1);
+  return last ? sh.getRange(1, 1, last, 4).getValues() : [];
+}
+
+/** Does the work after the manager confirmed. Throws, with nothing cleared, if the copy isn't right. */
+function startNewSeason_(ss, oldLabel, chk) {
+  var tz = (ss.getSpreadsheetTimeZone && ss.getSpreadsheetTimeZone()) || 'America/Chicago';
+  var today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  var tabs = ss.getSheets().filter(function (sh) { return sh.getName() !== NEW_GAMES_TAB; });
+
+  // 1. copy every tab, frozen as values (no formulas pointing back here), then check it
+  var arch = SpreadsheetApp.create('RedHawks F&B Scheduler - ' + oldLabel + ' season (saved ' + today + ')');
+  var blank = arch.getSheets()[0];
+  blank.setName('(empty ' + new Date().getTime() + ')');   // so a tab called Sheet1 can still be copied
+  tabs.forEach(function (sh) {
+    var copy = sh.copyTo(arch);
+    copy.setName(sh.getName());
+    var rows = sh.getLastRow(), cols = sh.getLastColumn();
+    if (rows && cols) copy.getRange(1, 1, rows, cols).setValues(sh.getRange(1, 1, rows, cols).getValues());
+  });
+  arch.deleteSheet(blank);
+  tabs.forEach(function (sh) {
+    var copy = arch.getSheetByName(sh.getName());
+    var rows = sh.getLastRow(), cols = sh.getLastColumn();
+    var same = copy && (!rows || !cols ||
+      JSON.stringify(copy.getRange(1, 1, rows, cols).getValues()) === JSON.stringify(sh.getRange(1, 1, rows, cols).getValues()));
+    if (!same) throw new Error('The copy of the "' + sh.getName() + '" tab did not match, so nothing was emptied. The partial copy is here: ' + arch.getUrl());
+  });
+
+  // 2. empty the game columns: Schedule header rows, decks, open spots and staff rows; Availability.
+  //    Columns A-C (names, groups, deck names) and rows below the staff list are left alone,
+  //    and so is any formula (it follows Games by itself).
+  var nStaff = Math.max(0, lastRowIn_(ss.getSheetByName('Staff'), 1) - 1);
+  var sched = ss.getSheetByName('Schedule'), avail = ss.getSheetByName('Availability');
+  clearGameCols_(sched, CFG.SCHED_FIRST_STAFF_ROW - 1 + nStaff);
+  clearGameCols_(avail, CFG.AVAIL_FIRST_ROW - 1 + nStaff);
+
+  // 3. new games on Games, and the date headers that go with them
+  var games = ss.getSheetByName('Games');
+  if (games.getMaxRows() > 1) games.getRange(2, 1, games.getMaxRows() - 1, Math.max(4, games.getLastColumn())).clearContent();
+  if (games.getMaxRows() < chk.rows.length + 1) games.insertRowsAfter(games.getMaxRows(), chk.rows.length + 1 - games.getMaxRows());
+  games.getRange(2, 1, chk.rows.length, 4).setValues(chk.rows);
+  var heads = chk.rows.map(gameHeader_);
+  setIfNoFormula_(sched, 1, heads.map(function (h) { return [h.date, h.day, h.pitch, h.report, h.promo]; }));
+  setIfNoFormula_(avail, 1, heads.map(function (h) { return [h.date]; }));
+
+  // 4. the old form's answers point at old game numbers: close it and move its answers tab aside
+  var res = { url: arch.getUrl(), closedForm: false, oldResponses: '' };
+  var props = PropertiesService.getDocumentProperties();
+  var formId = props.getProperty('FORM_ID');
+  if (formId) {
+    try { FormApp.openById(formId).setAcceptingResponses(false); res.closedForm = true; } catch (e) { /* form was deleted */ }
+    props.deleteProperty('FORM_ID');
+  }
+  ss.getSheets().forEach(function (sh) {
+    if (/^Form Responses/.test(sh.getName())) {
+      res.oldResponses = (oldLabel + ' answers (old) ' + sh.getName().replace(/^Form Responses\s*/, '')).trim();
+      sh.setName(res.oldResponses);
+      res.closedForm = true;
+    }
+  });
+
+  // 5. log where the copy is, remove the New games tab, and fill the open-spots row for the new games
+  var past = ss.getSheetByName(PAST_SEASONS_TAB);
+  if (!past) { past = ss.insertSheet(PAST_SEASONS_TAB); past.getRange(1, 1, 1, 4).setValues([['Season', 'Games', 'Saved on', 'Copy']]); }
+  var oldGames = Math.max(0, lastRowIn_(arch.getSheetByName('Games'), 1) - 1);
+  past.getRange(lastRowIn_(past, 1) + 1, 1, 1, 4).setValues([[oldLabel, oldGames, today, res.url]]);
+  ss.deleteSheet(ss.getSheetByName(NEW_GAMES_TAB));
+  var m = load_();
+  if (m.nGames) {
+    var open = [];
+    for (var g = 0; g < m.nGames; g++) { var o = openSpots_(m, g); open.push(o.length ? o.length + ' open: ' + o.join(', ') : 'All filled'); }
+    sched.getRange(CFG.SCHED_OPEN_ROW, CFG.FIRST_GAME_COL, 1, m.nGames).setValues([open]);
+  }
+  return res;
+}
+
+/** Empties rows 1..lastRow from column D to the last column, keeping formulas. */
+function clearGameCols_(sh, lastRow) {
+  var cols = sh.getLastColumn() - CFG.FIRST_GAME_COL + 1;
+  if (lastRow < 1 || cols < 1) return;
+  var rng = sh.getRange(1, CFG.FIRST_GAME_COL, lastRow, cols);
+  var f = rng.getFormulas();
+  if (f.some(function (row) { return row.some(String); })) rng.setValues(f);   // '' where no formula, the formula where there is one
+  else rng.clearContent();
+}
+
+/** Writes one column per game from column D, starting at row `row`, skipping cells that hold a formula. */
+function setIfNoFormula_(sh, row, perGame) {
+  if (!perGame.length) return;
+  var nRows = perGame[0].length, nCols = perGame.length;
+  if (sh.getMaxColumns() < CFG.FIRST_GAME_COL - 1 + nCols) sh.insertColumnsAfter(sh.getMaxColumns(), CFG.FIRST_GAME_COL - 1 + nCols - sh.getMaxColumns());
+  var rng = sh.getRange(row, CFG.FIRST_GAME_COL, nRows, nCols);
+  var f = rng.getFormulas();
+  var vals = f.map(function (fr, r) { return fr.map(function (x, c) { return x || perGame[c][r]; }); });
+  rng.setValues(vals);
+}
 
 /* ---------- availability form ---------- */
 
