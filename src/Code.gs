@@ -525,7 +525,11 @@ function menuImportResponses() { runSafely_(function () {
 }); }
 
 function runSafely_(fn) {
-  try { fn(); } catch (e) { SpreadsheetApp.getUi().alert('RedHawks Scheduler', e.message, SpreadsheetApp.getUi().ButtonSet.OK); }
+  // Menu actions run only from the sheet. The web app lets any visitor call any function whose name
+  // doesn't end in _, so a menu action called from the web page must stop before it changes anything.
+  // getUi() throws when there is no sheet open, which does exactly that.
+  var ui = SpreadsheetApp.getUi();
+  try { fn(); } catch (e) { ui.alert('RedHawks Scheduler', e.message, ui.ButtonSet.OK); }
 }
 
 
@@ -679,6 +683,21 @@ function findStaff_(m, name, code) {
   throw new Error('Name not found. Ask Will to add you.');
 }
 
+/** "5/8/2027" or "Sat 5/8/2027" -> "Sat". '' when the date isn't in that form. */
+function weekday_(dateText) {
+  var m = String(dateText || '').trim().match(/^(?:[A-Za-z]{3,9}\.?,?\s+)?(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (!m) return '';
+  return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(+m[3], +m[1] - 1, +m[2]).getDay()];
+}
+
+/** Keeps only names that are on the Spots tab, spelled the way the Spots tab spells them.
+ *  Staff send these from their phone, so anything else (including a formula) is dropped. */
+function knownSpots_(m, list) {
+  var byKey = {};
+  m.spots.forEach(function (s) { byKey[s.name.toLowerCase()] = s.name; });
+  return uniq_((Array.isArray(list) ? list : []).map(function (x) { return byKey[String(x).trim().toLowerCase()]; }).filter(Boolean));
+}
+
 function apiStaffNames() { return load_().staff.map(function (p) { return p.name; }).sort(); }
 
 function apiStaffMe(name, code) {
@@ -688,7 +707,8 @@ function apiStaffMe(name, code) {
     spots: uniq_(m.spots.map(function (s) { return s.name; })),
     wont: p.wont, prefers: p.prefers,
     games: m.gameRows.map(function (r, g) {
-      return { label: m.labels[g], pitch: r[1], report: r[2], promo: r[3], avail: m.avail[i][g], shift: m.grid[i][g], cell: cellAt_(m, i, g) };
+      return { label: m.labels[g], day: /^[A-Za-z]/.test(m.labels[g]) ? '' : weekday_(r[0]),   // the Games tab may already write "Fri 5/7/2027"
+        pitch: r[1], report: r[2], promo: r[3], avail: m.avail[i][g], shift: m.grid[i][g], cell: cellAt_(m, i, g) };
     })
   };
 }
@@ -697,8 +717,8 @@ function apiStaffSave(name, code, avail, wont, prefers) { return withLock_(funct
   var m = load_(); var i = findStaff_(m, name, code);
   var line = []; for (var g = 0; g < m.nGames; g++) line.push(avail[g] === 'Y' ? 'Y' : (avail[g] === 'N' ? 'N' : ''));
   ss_().getSheetByName('Availability').getRange(CFG.AVAIL_FIRST_ROW + i, CFG.FIRST_GAME_COL, 1, m.nGames).setValues([line]);
-  ss_().getSheetByName('Staff').getRange(i + 2, 6, 1, 2).setValues([[ (wont || []).join(', '), (prefers || []).join(', ') ]]);
+  ss_().getSheetByName('Staff').getRange(i + 2, 6, 1, 2).setValues([[ knownSpots_(m, wont).join(', '), knownSpots_(m, prefers).join(', ') ]]);
   return apiStaffMe(name, code);
 }); }
 
-/*NODE*/if (typeof module !== 'undefined') module.exports = { autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_ };
+/*NODE*/if (typeof module !== 'undefined') module.exports = { autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_ };
