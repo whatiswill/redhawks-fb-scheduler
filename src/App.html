@@ -75,6 +75,11 @@
   .gchip { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; font: inherit; text-align: left; }
   .gchip.y { background: var(--s-green); border-color: #a9d398; }
   .gchip.n { background: #fff; color: var(--muted); }
+  .gchip.q { background: #fff; border-style: dashed; }
+  .gchip .st { white-space: nowrap; flex: none; font-weight: 600; }
+  .gchip.q .st { color: var(--s-yellow-ink); }
+  .savebar { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0 14px; margin-top: 4px; }
+  .savebar .muted { text-align: center; margin-bottom: 6px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { border: 1px solid var(--line); background: #fff; padding: 5px 10px; border-radius: 999px; font: inherit; font-size: 13px; cursor: pointer; }
   .chip.on { background: var(--ink); color: #fff; border-color: var(--ink); }
@@ -194,7 +199,10 @@
       <h3>Spots you'd like to work</h3><div class="chips" id="sPref"></div>
       <h3 style="margin-top:14px">Spots you won't work</h3><div class="chips" id="sWont"></div>
     </div>
-    <button class="btn primary" id="sSave" style="width:100%;padding:12px;margin-bottom:30px">Save my availability</button>
+    <div class="savebar">
+      <div class="small muted" id="sDirty"></div>
+      <button class="btn primary" id="sSave" style="width:100%;padding:12px">Save my availability</button>
+    </div>
   </div>
 </main>
 <? } ?>
@@ -463,7 +471,7 @@ if (MODE === 'admin') (function () {
 
 /* ====================== STAFF PHONE PAGE ====================== */
 if (MODE === 'staff') (function () {
-  var ME = null, NAME = store('rh_name') || '', CODE = store('rh_code') || '';
+  var ME = null, NAME = store('rh_name') || '', CODE = store('rh_code') || '', DIRTY = false, SAVING = false;
   call('apiStaffNames').then(function (names) {
     $('sName').innerHTML += names.map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('');
     if (NAME) { $('sName').value = NAME; $('sCode').value = CODE; go(); }
@@ -472,12 +480,20 @@ if (MODE === 'staff') (function () {
   function go() {
     var n = $('sName').value, c = $('sCode').value.trim();
     if (!n) { $('sErr').textContent = 'Choose your name first.'; return; }
+    $('sErr').textContent = '';
     call('apiStaffMe', n, c).then(function (me) {
-      NAME = n; CODE = c; store('rh_name', n); store('rh_code', c); ME = me;
+      NAME = n; CODE = c; store('rh_name', n); store('rh_code', c); ME = me; DIRTY = false;
+      $('toast').style.display = 'none';   // an earlier "wrong code" message shouldn't hang over the page
       $('sLogin').classList.add('hide'); $('sMain').classList.remove('hide'); draw();
     }, function (e) { $('sErr').textContent = e.message; });
   }
-  $('sOut').onclick = function () { store('rh_name', null); store('rh_code', null); location.reload(); };
+  $('sOut').onclick = function () {
+    if (DIRTY && !confirm('You have changes that are not saved. Leave anyway?')) return;
+    DIRTY = false; store('rh_name', null); store('rh_code', null); location.reload();
+  };
+  window.addEventListener('beforeunload', function (e) { if (DIRTY) { e.preventDefault(); e.returnValue = ''; } });
+  function changed() { DIRTY = true; draw(); }
+  function when(g) { return (g.day ? g.day + ' ' : '') + g.label; }
   function draw() {
     $('sHello').textContent = 'Hi ' + firstName(ME.name);
     $('sHome').textContent = ME.home ? 'Your home spot: ' + ME.home : 'You are an alternate, so you fill in wherever we need you.';
@@ -485,29 +501,44 @@ if (MODE === 'staff') (function () {
     $('sShifts').innerHTML = shifts.length ? shifts.map(function (g) {
       var asked = g.cell ? g.cell.a : g.shift.charAt(0) === '?';
       var where = (g.cell && g.cell.s) || (g.cell ? 'Spot to be set' : spotOf(g.shift));
-      return '<div class="shift"><b>' + esc(g.label) + '</b> &middot; ' + esc(where) + (g.cell && g.cell.n ? ' <span class="muted small">(' + esc(g.cell.n) + ')</span>' : '') +
+      return '<div class="shift"><b>' + esc(when(g)) + '</b> &middot; ' + esc(where) + (g.cell && g.cell.n ? ' <span class="muted small">(' + esc(g.cell.n) + ')</span>' : '') +
         (asked ? ' <span class="badge" style="background:var(--s-blue);color:var(--s-blue-ink)">Will asked you, please reply</span>' : '') +
         '<div class="muted small">Report ' + esc(g.report) + ' · First pitch ' + esc(g.pitch) + ' · ' + esc(g.promo) + '</div></div>';
     }).join('') : '<span class="muted small">No shifts yet. Will posts the schedule after everyone sends availability.</span>';
+    // Three states: Y, N, and blank (never answered). Blank is not the same as "can't".
     $('sGames').innerHTML = ME.games.map(function (g, k) {
-      return '<button class="gchip ' + (g.avail === 'Y' ? 'y' : 'n') + '" data-k="' + k + '"><span><b>' + esc(g.label) + '</b> <span class="small">' + esc(g.pitch) + '</span><br><span class="small muted">' + esc(g.promo) + '</span></span><span>' + (g.avail === 'Y' ? 'Can work' : 'Can\'t') + '</span></button>';
+      var c = g.avail === 'Y' ? 'y' : (g.avail === 'N' ? 'n' : 'q');
+      var st = g.avail === 'Y' ? 'Can work' : (g.avail === 'N' ? 'Can\'t' : 'Not answered');
+      return '<button class="gchip ' + c + '" data-k="' + k + '"><span><b>' + esc(when(g)) + '</b> <span class="small">' + esc(g.pitch) + '</span><br><span class="small muted">' + esc(g.promo) + '</span></span><span class="st">' + st + '</span></button>';
     }).join('');
-    $('sGames').querySelectorAll('.gchip').forEach(function (b) { b.onclick = function () { var g = ME.games[Number(b.dataset.k)]; g.avail = g.avail === 'Y' ? 'N' : 'Y'; draw(); }; });
-    chips('sPref', 'prefers', ''); chips('sWont', 'wont', 'no');
+    $('sGames').querySelectorAll('.gchip').forEach(function (b) { b.onclick = function () { var g = ME.games[Number(b.dataset.k)]; g.avail = g.avail === 'Y' ? 'N' : 'Y'; changed(); }; });
+    chips('sPref', 'prefers', '', 'wont'); chips('sWont', 'wont', 'no', 'prefers');
+    var open = ME.games.filter(function (g) { return g.avail !== 'Y' && g.avail !== 'N'; }).length;
+    $('sDirty').textContent = SAVING ? 'Saving...' : (DIRTY ? 'You have changes that are not saved yet.' : (open ? open + ' game' + (open > 1 ? 's' : '') + ' not answered yet.' : 'Everything is saved.'));
+    $('sSave').disabled = SAVING;
   }
-  function chips(el, key, extra) {
+  // A spot can't be both "like to work" and "won't work": picking it in one list takes it out of the other.
+  function chips(el, key, extra, other) {
     $(el).innerHTML = ME.spots.map(function (s) { var on = ME[key].indexOf(lc(s)) >= 0; return '<button class="chip ' + extra + (on ? ' on' : '') + '" data-s="' + esc(s) + '">' + esc(s) + '</button>'; }).join('');
     $(el).querySelectorAll('.chip').forEach(function (b) {
-      b.onclick = function () { var s = lc(b.dataset.s), a = ME[key], k = a.indexOf(s); if (k >= 0) a.splice(k, 1); else a.push(s); draw(); };
+      b.onclick = function () {
+        var s = lc(b.dataset.s), a = ME[key], k = a.indexOf(s);
+        if (k >= 0) a.splice(k, 1);
+        else { a.push(s); var o = ME[other].indexOf(s); if (o >= 0) ME[other].splice(o, 1); }
+        changed();
+      };
     });
   }
-  $('sAll').onclick = function () { ME.games.forEach(function (g) { g.avail = 'Y'; }); draw(); };
-  $('sNone').onclick = function () { ME.games.forEach(function (g) { g.avail = 'N'; }); draw(); };
+  $('sAll').onclick = function () { ME.games.forEach(function (g) { g.avail = 'Y'; }); changed(); };
+  $('sNone').onclick = function () { ME.games.forEach(function (g) { g.avail = 'N'; }); changed(); };
   $('sSave').onclick = function () {
+    if (SAVING) return;
     var names = {}; ME.spots.forEach(function (s) { names[lc(s)] = s; });
+    SAVING = true; draw();
     call('apiStaffSave', NAME, CODE, ME.games.map(function (g) { return g.avail; }),
       ME.wont.map(function (s) { return names[s] || s; }), ME.prefers.map(function (s) { return names[s] || s; }))
-      .then(function (me) { ME = me; draw(); toast('Saved. Thanks!'); });
+      .then(function (me) { ME = me; SAVING = false; DIRTY = false; draw(); toast('Saved. Thanks!'); },
+            function () { SAVING = false; draw(); });
   };
 })();
 </script>
