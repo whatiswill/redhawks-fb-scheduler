@@ -54,3 +54,4 @@ No phone numbers, emails or other private details of real staff go in this file.
 - 2026-11-10: Code moved to this repo. Deploys to Apps Script are manual (Actions tab) and stay off until after the demo.
 - 2026-11-10: Will says the app is not complete or demo-ready yet. Demo is Thursday 2026-11-12. Gap list in progress.
 - The stockroom/inventory tool is a separate project and not part of this repo.
+- 2026-12-29: Safety fixes before staff use (issue #8 items 2, 3, 6): 5 wrong staff codes lock that person's page for 15 minutes; the manager screens stay closed until Will sets a PIN (no more default `redhawks`); a staff save writes only the games and spot lists that person changed.

@@ -771,7 +771,9 @@ function menuSetPin() { runSafely_(function () {
 }); }
 
 function checkPin_(pin) {
-  var real = PropertiesService.getScriptProperties().getProperty('ADMIN_PIN') || 'redhawks';
+  // No built-in default: until Will picks a PIN in the sheet, the manager screens stay closed.
+  var real = PropertiesService.getScriptProperties().getProperty('ADMIN_PIN');
+  if (!real) throw new Error('The manager screens are closed until a PIN is set. In the sheet, choose RedHawks Scheduler > Set admin PIN for the web app.');
   if (String(pin) !== real) throw new Error('Wrong PIN.');
 }
 
@@ -882,15 +884,33 @@ function apiSaveStaff(pin, i, f) { checkPin_(pin); return withLock_(function () 
 
 function last4_(phone) { return String(phone || '').replace(/\D/g, '').slice(-4); }
 
+// Wrong-code limit: after STAFF_MAX_TRIES wrong codes for one person, that person's page is shut
+// for STAFF_LOCK_SECONDS (counted from the last wrong try). Apps Script can't see who is guessing,
+// so the count is kept per staff member, in the script cache.
+var STAFF_MAX_TRIES = 5, STAFF_LOCK_SECONDS = 15 * 60;
+
 function findStaff_(m, name, code) {
   for (var i = 0; i < m.staff.length; i++) {
     if (m.staff[i].name.toLowerCase() === String(name).trim().toLowerCase()) {
       var want = last4_(m.staff[i].phone);
-      if (want && want !== String(code).trim()) throw new Error('That does not match the phone number we have for you. Ask Will to check it.');
+      if (want) checkStaffCode_('tries:' + m.staff[i].name.toLowerCase(), want === String(code).trim());
       return i;
     }
   }
   throw new Error('Name not found. Ask Will to add you.');
+}
+
+function checkStaffCode_(key, ok) {
+  var cache = CacheService.getScriptCache();
+  var tries = Number(cache.get(key)) || 0;
+  var wait = 'Too many wrong tries. Wait 15 minutes, then try again, or text Will.';
+  if (tries >= STAFF_MAX_TRIES) throw new Error(wait);   // even the right code waits out the lock
+  if (ok) { if (tries) cache.remove(key); return; }
+  tries++;
+  cache.put(key, String(tries), STAFF_LOCK_SECONDS);
+  if (tries >= STAFF_MAX_TRIES) throw new Error(wait);
+  var left = STAFF_MAX_TRIES - tries;
+  throw new Error('That does not match the phone number we have for you. ' + left + ' tr' + (left > 1 ? 'ies' : 'y') + ' left. Ask Will to check it.');
 }
 
 /** "5/8/2027" or "Sat 5/8/2027" -> "Sat". '' when the date isn't in that form. */
@@ -923,12 +943,32 @@ function apiStaffMe(name, code) {
   };
 }
 
-function apiStaffSave(name, code, avail, wont, prefers) { return withLock_(function () {
+/** Saves only what the person changed on their phone, so a save can't put back a game (or a spot
+ *  list) that Will changed while their page was open.
+ *  changes: [{ g: game index, label: game label as the page showed it, avail: 'Y' | 'N' }]
+ *  wont / prefers: the new list, or null when the person didn't touch it. */
+function apiStaffSave(name, code, changes, wont, prefers) { return withLock_(function () {
   var m = load_(); var i = findStaff_(m, name, code);
-  var line = []; for (var g = 0; g < m.nGames; g++) line.push(avail[g] === 'Y' ? 'Y' : (avail[g] === 'N' ? 'N' : ''));
-  ss_().getSheetByName('Availability').getRange(CFG.AVAIL_FIRST_ROW + i, CFG.FIRST_GAME_COL, 1, m.nGames).setValues([line]);
-  ss_().getSheetByName('Staff').getRange(i + 2, 6, 1, 2).setValues([[ knownSpots_(m, wont).join(', '), knownSpots_(m, prefers).join(', ') ]]);
+  var cells = staffChanges_(m, changes);
+  var sh = ss_().getSheetByName('Availability');
+  cells.forEach(function (c) { sh.getRange(CFG.AVAIL_FIRST_ROW + i, CFG.FIRST_GAME_COL + c.g).setValue(c.avail); });
+  if (wont != null) ss_().getSheetByName('Staff').getRange(i + 2, 6).setValue(knownSpots_(m, wont).join(', '));
+  if (prefers != null) ss_().getSheetByName('Staff').getRange(i + 2, 7).setValue(knownSpots_(m, prefers).join(', '));
   return apiStaffMe(name, code);
 }); }
 
-/*NODE*/if (typeof module !== 'undefined') module.exports = { autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_ };
+/** Checks the games a phone sent. Each must still be the same game (by label) at the same position,
+ *  so a save from a page opened before the game list changed can't land on the wrong date. */
+function staffChanges_(m, changes) {
+  // An older page sends the whole season as ['Y', 'N', ...]: refuse it rather than write it all.
+  if (!Array.isArray(changes) || changes.some(function (c) { return !c || typeof c !== 'object'; })) throw new Error('This page is out of date. Reload it, then make your changes again.');
+  return changes.map(function (c) {
+    var g = Number(c.g);
+    if (!(g >= 0 && g < m.nGames && g === Math.floor(g)) || m.labels[g] !== String(c.label))
+      throw new Error('The game list changed since you opened this page. Reload it, then make your changes again.');
+    if (c.avail !== 'Y' && c.avail !== 'N') throw new Error('Pick Can work or Can\'t for each game you change.');
+    return { g: g, avail: c.avail };
+  });
+}
+
+/*NODE*/if (typeof module !== 'undefined') module.exports = { autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_, checkPin_: checkPin_, findStaff_: findStaff_, staffChanges_: staffChanges_ };
