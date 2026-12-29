@@ -27,11 +27,16 @@ After changing the code later, use **Deploy > Manage deployments > Edit (pencil)
 |---|---|
 | Schedule | Your grid: one row per person, one column per home game. Same colors as your old sheet. Rows 6-8 are the party decks: type the group's name when a deck sells. |
 | Availability | Y or N per person per game. Staff fill this in from their phones. |
-| Staff | Home spot, "only works home spot" (grandfathered), roles they can work, spots they won't work, spots they prefer, phone. |
+| Staff | Home spot, "only works home spot" (grandfathered), roles they can work, spots they won't work, spots they prefer, phone. Column K "Former staff": `Yes` for someone who left (see below). |
+| Call-outs | Made the first time someone drops through the app: when it was logged, the game, who, the spot they were in, and why (Sick, Called out, No-show). |
 | Spots | Every stand and how many people it needs. "Party deck" spots only count when the deck is sold. |
 | Games | Home schedule. Don't paste a new season over it: use **Start a new season** below, so old marks don't slide onto new dates. |
 
 Rows on Schedule, Availability and Staff line up by position. Add new people at the bottom of Staff, then run **RedHawks Scheduler > Add rows for new staff**.
+
+**Someone quits:** don't delete their row (every row below would slide onto someone else's schedule). Type `Yes` in column K ("Former staff") on the Staff tab, or tick **Former staff** when you edit them on the app's Staff screen. They are never auto-filled or offered as a replacement, drop off the staff page's name list and the availability form, and are hidden from the Season grid and the bench lists. Their past shifts stay. If they're still on an upcoming game, **Check for problems** says so.
+
+**Typos on the Staff tab:** Home spot, Won't work and Prefers must be spelled like a name on the Spots tab, and Can work like a "Role needed" on the Spots tab. A typo there used to fail silently (the person was just never placed, or their no-go was ignored). **Check for problems** now lists each one at the top with the closest real name, for example `home spot "Leine Lodge" is not on the Spots tab... Did you mean "Leines"?`. Saving a person on the app's Staff screen shows the same warnings for that person.
 
 ## Starting a new season
 
@@ -56,7 +61,8 @@ The app reads the same shorthand as your 2026 sheets:
 
 | You type | The app reads it as |
 |---|---|
-| `OFF`, `Sick`, `N/A` | Off for that game |
+| `OFF`, `N/A` | Off for that game |
+| `Sick`, `Called out`, `No-show`, `Dropped` | Off for that game, and counted as a call-out on the Staff screen |
 | `X` | Working their home spot |
 | A spot name, or a short form: `Conc. 6`, `Till 7`, `Leine Lodge`, `Captain`, `DD 3rdB`, `UND`, `Surfside` | Working that spot |
 | Anything ending in `?` (or starting with `? `) | Asked, not confirmed yet (blue) |
@@ -77,7 +83,7 @@ Anything else shows up under **Check for problems** so you can fix it. To teach 
 ## Demo script for Thursday
 
 1. **Game day:** pick Fri 5/22 (home opener). Show the yellow "available" people, then press **Auto-fill this game**. Point out the badge showing what's still open and why.
-2. **Someone drops:** tap a name > **Dropped: find a replacement**. The list shows only people who are free, qualified and willing, ranked. Tap **Text & ask** (opens a pre-written text on your phone, marks them blue) or **Assign**.
+2. **Someone drops:** tap a name > **Dropped: find a replacement** > pick why (Sick, Called out, No-show). Their cell keeps the reason, so the season has a record, and a line goes on the Call-outs tab. The list shows only people who are free, qualified and willing, ranked. Tap **Text & ask** (opens a pre-written text on your phone and marks them blue once the texting app opens) or **Assign**. On a Windows or Linux computer, which can't send texts, the buttons are **Copy text** and **Mark asked** instead, so nobody turns blue until you've actually asked them.
 3. **Party deck sells:** tap **Deck sold**, type the group, and let it fill the pourers.
 4. **Season:** the whole grid in your colors. **Auto-fill every game** builds the season in seconds.
 5. **Staff phone page:** open the `?page=staff` link on a phone, pick a name, enter the last 4 of their phone (demo: Taylor Brekke, 6568). Show availability, preferred and no-go spots, and their shifts.

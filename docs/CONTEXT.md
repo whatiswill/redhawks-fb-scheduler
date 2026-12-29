@@ -54,3 +54,4 @@ No phone numbers, emails or other private details of real staff go in this file.
 - 2026-11-10: Code moved to this repo. Deploys to Apps Script are manual (Actions tab) and stay off until after the demo.
 - 2026-11-10: Will says the app is not complete or demo-ready yet. Demo is Thursday 2026-11-12. Gap list in progress.
 - The stockroom/inventory tool is a separate project and not part of this repo.
+- 2026-12-29: From the manager-guide gap list: Staff tab typos now show in Check for problems; drops keep a reason in the cell (Sick / Called out / No-show) plus a Call-outs tab, with a per-person count; a "Former staff" column (K) on Staff hides people who quit without deleting rows; "asked" (blue) is only set once a text can actually open, or when Will taps Mark asked. Not yet confirmed by Will.

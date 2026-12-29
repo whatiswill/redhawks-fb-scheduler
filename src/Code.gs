@@ -4,7 +4,7 @@
  * A "RedHawks Scheduler" menu appears next to Help.
  *
  * Tabs it expects (rows line up by position):
- *   Staff        row 2+ : Name | Group | Home spot | Locked to home spot | Can work | Won't work | Prefers | Phone | Email | Notes
+ *   Staff        row 2+ : Name | Group | Home spot | Locked to home spot | Can work | Won't work | Prefers | Phone | Email | Notes | Former staff
  *   Spots        row 2+ : Spot | Area | Role needed | Staff needed | When (Every game / Party deck)
  *   Games        row 2+ : Date | First pitch | Staff report | Opponent / promotion
  *   Availability row 2+ : one row per Staff row, game columns start at D, Y or N
@@ -19,7 +19,8 @@ var CFG = {
   SCHED_OPEN_ROW: 9,
   AVAIL_FIRST_ROW: 2,
   ASKED_PREFIX: '? ',
-  OFF: 'OFF'
+  OFF: 'OFF',
+  STAFF_FORMER_COL: 11    // column K on Staff: "Yes" = left the team. Kept for the record, never scheduled.
 };
 
 function onOpen() {
@@ -72,7 +73,11 @@ function isWorking_(cell) {
  * "Conc. 6", "ConcBeer6" -> Conc. Beer 6. "IceCream(to7:30)" -> Ice Cream + note.
  * "Start 7:30", "w/ Bud", "at 1pm" -> home spot + note. "Beer" (a role) -> working, spot not set.
  */
-var OFF_WORDS = ['off', 'sick', 'n/a', 'na', 'no', 'out', 'not available', 'unavailable'];
+var OFF_WORDS = ['off', 'sick', 'n/a', 'na', 'no', 'out', 'not available', 'unavailable',
+  'dropped', 'called out', 'call out', 'callout', 'no-show', 'no show', 'noshow'];
+// A cell that says someone was out after being scheduled: counted as a call-out on the Staff screen.
+var CALLOUT_RE = /^(sick|dropped|call(ed)?[\s-]?out|no[\s-]?show)$/i;
+var CALLOUT_REASONS = ['Sick', 'Called out', 'No-show'];
 var SPOT_ALIASES = {
   leine: 'leines', leinelodge: 'leines', captain: 'captainscorner', captaincorner: 'captainscorner',
   capsstand: 'caps', dd1st: '1stbasedd', dd1stb: '1stbasedd', dd1stbase: '1stbasedd',
@@ -173,6 +178,7 @@ function filledCount_(model, g, spotName) {
 
 function canWork_(model, i, g, sp) {
   var p = model.staff[i];
+  if (p.former) return false;
   if (String(model.avail[i][g] || '').toUpperCase() !== 'Y') return false;
   if (String(model.grid[i][g] || '').trim() !== '') return false;
   if (p.locked && p.home.toLowerCase() !== sp.name.toLowerCase()) return false;
@@ -251,7 +257,7 @@ function openSpots_(model, g) {
 }
 
 function problems_(model, gameLabels) {
-  var out = [];
+  var out = staffProblems_(model);
   var known = {};
   model.spots.forEach(function (sp) { known[sp.name.toLowerCase()] = sp; });
   for (var g = 0; g < gameLabels.length; g++) {
@@ -263,6 +269,7 @@ function problems_(model, gameLabels) {
       var s = c.s.toLowerCase();
       var lbl = gameLabels[g] + ': ' + p.name;
       if (String(model.avail[i][g]).toUpperCase() === 'N') out.push(lbl + ' is scheduled but said they are not available.');
+      if (p.former && upcoming_(model, g)) out.push(lbl + ' is marked as former staff but is still scheduled.');
       if (!s) return;                                   // working, spot not set yet (e.g. "Beer")
       if (p.wont.indexOf(s) >= 0) out.push(lbl + ' is at ' + c.s + ', a spot they won\'t work.');
       if (p.locked && s !== p.home.toLowerCase()) out.push(lbl + ' only works ' + p.home + ' but is at ' + c.s + '.');
@@ -277,6 +284,93 @@ function problems_(model, gameLabels) {
   return out;
 }
 
+/** True unless the game is known to be before today (model.today, set by load_). */
+function upcoming_(model, g) {
+  if (!model.today || !model.gameRows || !model.gameRows[g]) return true;
+  var d = gameDate_(model.gameRows[g][0]);
+  return !d || d.t >= model.today;
+}
+
+/* ---------- typos on the Staff tab ----------
+ * Home spot, Won't work and Prefers must be spelled like a Spots tab name, and Can work like a
+ * Spots tab "Role needed". A typo there isn't an error anywhere: the person is just never placed,
+ * or their no-go is quietly ignored. This lists each one with the closest real name.
+ */
+function editDistance_(a, b) {
+  var prev = [], cur, i, j;
+  for (j = 0; j <= b.length; j++) prev.push(j);
+  for (i = 1; i <= a.length; i++) {
+    cur = [i];
+    for (j = 1; j <= b.length; j++) cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1)));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/** The one name in `names` that `word` most likely meant, or ''. */
+function closest_(word, names) {
+  var k = cellKey_(word), best = '', bestD = 99, tie = false;
+  if (!k) return '';
+  names.forEach(function (n) {
+    var d = editDistance_(k, cellKey_(n));
+    if (d < bestD) { bestD = d; best = n; tie = false; } else if (d === bestD && n !== best) tie = true;
+  });
+  var limit = k.length <= 4 ? 1 : (k.length <= 8 ? 2 : 3);
+  return bestD <= limit && !tie ? best : '';
+}
+
+function staffProblems_(model) {
+  var out = [], spotByLc = {}, roleByLc = {}, spotNames = [], roleNames = [], seen = {};
+  model.spots.forEach(function (sp) {
+    if (!spotByLc[sp.name.toLowerCase()]) { spotByLc[sp.name.toLowerCase()] = sp.name; spotNames.push(sp.name); }
+    if (sp.role && !roleByLc[sp.role.toLowerCase()]) { roleByLc[sp.role.toLowerCase()] = sp.role; roleNames.push(sp.role); }
+  });
+  var idx = spotIndex_(model.spots);
+  function spotHint(word) {
+    var g = idx.spots[cellKey_(word)] || closest_(word, spotNames);
+    return g ? ' Did you mean "' + g + '"?' : '';
+  }
+  model.staff.forEach(function (p, i) {
+    if (!p.name) return;
+    var key = p.name.toLowerCase();
+    if (seen[key] && !p.former) out.push('Staff tab row ' + (i + 2) + ': ' + p.name + ' is also on row ' + seen[key] + '. Only the first row can sign in on the staff page.');
+    if (!seen[key] && !p.former) seen[key] = i + 2;
+    if (p.former) return;
+    var who = 'Staff tab row ' + (i + 2) + ' (' + p.name + '): ';
+    var home = String(p.home || '').toLowerCase();
+    if (home && !spotByLc[home]) {
+      out.push(who + 'home spot "' + p.home + '" is not on the Spots tab, so ' +
+        (p.locked ? 'they are never scheduled.' : 'auto-fill never gives them a home spot.') + spotHint(p.home));
+    }
+    if (p.locked && !home) out.push(who + 'only works their home spot, but has no home spot, so they are never scheduled.');
+    if (p.locked && home && p.wont.indexOf(home) >= 0) out.push(who + 'only works ' + p.home + ' but also lists it under Won\'t work, so they are never scheduled.');
+    (p.rawRoles || p.roles).forEach(function (r) {
+      if (roleByLc[r.toLowerCase()]) return;
+      var g = closest_(r, roleNames);
+      out.push(who + 'Can work has "' + r + '", which is not a Role needed on the Spots tab, so it is ignored.' +
+        (g ? ' Did you mean "' + g + '"?' : (spotByLc[r.toLowerCase()] ? ' That is a spot name: Can work takes roles such as ' + roleNames.slice(0, 3).join(', ') + '.' : '')));
+    });
+    if (!home && !(p.rawRoles || p.roles).some(function (r) { return roleByLc[r.toLowerCase()]; })) {
+      out.push(who + 'has no home spot and no role under Can work that the Spots tab uses, so auto-fill never places them.');
+    }
+    [['rawWont', 'wont', 'Won\'t work', 'that no-go is ignored'], ['rawPrefers', 'prefers', 'Prefers', 'that preference is ignored']].forEach(function (c) {
+      (p[c[0]] || p[c[1]]).forEach(function (x) {
+        if (!spotByLc[x.toLowerCase()]) out.push(who + c[2] + ' has "' + x + '", which is not on the Spots tab, so ' + c[3] + '.' + spotHint(x));
+      });
+    });
+  });
+  return out;
+}
+
+/** How many times each person was out after being scheduled (cells like Sick, Called out, No-show). */
+function calloutCounts_(model) {
+  return model.grid.map(function (row, i) {
+    var n = 0;
+    for (var g = 0; g < row.length; g++) { var c = cellAt_(model, i, g); if (c.off && CALLOUT_RE.test(c.n)) n++; }
+    return n;
+  });
+}
+
 /* ---------- reading and writing the sheet ---------- */
 
 // If you copy this sheet, the copy's script finds its own sheet automatically.
@@ -287,13 +381,15 @@ function load_() {
   var ss = ss_();
   var staffSh = ss.getSheetByName('Staff');
   var lastStaff = lastRowIn_(staffSh, 1);
-  var staffVals = lastStaff >= 2 ? staffSh.getRange(2, 1, lastStaff - 1, 10).getValues() : [];
+  var staffCols = Math.min(CFG.STAFF_FORMER_COL, staffSh.getMaxColumns());
+  var staffVals = lastStaff >= 2 ? staffSh.getRange(2, 1, lastStaff - 1, staffCols).getValues() : [];
   var staff = staffVals.map(function (r) {
     return {
       name: String(r[0]).trim(), group: String(r[1]).trim(), home: String(r[2]).trim(),
       locked: /^y/i.test(String(r[3])), roles: splitList_(r[4]), wont: splitList_(r[5]),
       prefers: splitList_(r[6]), phone: r[7], email: r[8],
-      rawRoles: splitRaw_(r[4]), rawWont: splitRaw_(r[5]), rawPrefers: splitRaw_(r[6])
+      rawRoles: splitRaw_(r[4]), rawWont: splitRaw_(r[5]), rawPrefers: splitRaw_(r[6]),
+      former: /^\s*(y|x|former|left)/i.test(String(r[CFG.STAFF_FORMER_COL - 1] || ''))
     };
   });
 
@@ -319,7 +415,9 @@ function load_() {
   var decks = {};
   deckRows.forEach(function (r) { if (String(r[0]).trim()) decks[String(r[0]).trim().toLowerCase()] = r.slice(1); });
 
-  return { staff: staff, spots: spots, grid: grid, avail: av, decks: decks, labels: labels, nGames: nGames, gameRows: gameRows };
+  var now = new Date();
+  return { staff: staff, spots: spots, grid: grid, avail: av, decks: decks, labels: labels, nGames: nGames, gameRows: gameRows,
+    today: new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() };
 }
 
 function lastRowIn_(sh, col) {
@@ -415,7 +513,7 @@ function menuFindReplacement() { runSafely_(function () {
 
   var dropped = m.staff[i];
   var hadIt = cellAt_(m, i, g).s.toLowerCase() === sp.name.toLowerCase();
-  if (hadIt) { m.grid[i][g] = ''; m.avail[i][g] = 'N'; }
+  if (hadIt) { m.grid[i][g] = 'Called out'; m.avail[i][g] = 'N'; }
   var c = candidates_(m, g, sp).slice(0, 9);
   if (!c.length) { ui.alert('Nobody is free for ' + sp.name + ' on ' + m.labels[g] + '.', 'Everyone who can work it is either unavailable, already placed, or has it as a no-go spot.', ui.ButtonSet.OK); return; }
   var list = c.map(function (x, k) {
@@ -423,7 +521,7 @@ function menuFindReplacement() { runSafely_(function () {
     return (k + 1) + '. ' + x.name + '  (' + x.why + ')' + (p.phone ? '  ' + p.phone : '');
   }).join('\n');
   var r = ui.prompt('Who should cover ' + sp.name + ' on ' + m.labels[g] + '?',
-    (hadIt ? dropped.name + ' will be marked not available.\n\n' : '') + list + '\n\nType a number. They will show as Asked (blue) until you confirm.',
+    (hadIt ? dropped.name + '\'s cell will say "Called out" (type Sick or No-show over it if that fits better).\n\n' : '') + list + '\n\nType a number. They will show as Asked (blue) until you confirm.',
     ui.ButtonSet.OK_CANCEL);
   if (r.getSelectedButton() !== ui.Button.OK) return;
   var pick = c[parseInt(r.getResponseText(), 10) - 1];
@@ -431,6 +529,7 @@ function menuFindReplacement() { runSafely_(function () {
   m.grid[pick.idx][g] = CFG.ASKED_PREFIX + sp.name;
   if (hadIt) {
     ss_().getSheetByName('Availability').getRange(CFG.AVAIL_FIRST_ROW + i, CFG.FIRST_GAME_COL + g).setValue('N');
+    logCallout_(m, i, g, sp.name, 'Called out', 'Sheet menu');
   }
   saveGames_(m, [g]);
   ss_().toast(pick.name + ' asked to cover ' + sp.name + '. Use "Mark selected as confirmed" once they say yes.', 'Replacement', 8);
@@ -683,7 +782,7 @@ function menuCreateForm() { runSafely_(function () {
   var ss = ss_();
   var form = FormApp.create('RedHawks Food & Beverage: Season Availability');
   form.setDescription('Pick every home game you can work. You can submit again later, and your newest answers replace the old ones.');
-  form.addListItem().setTitle('Your name').setChoiceValues(m.staff.map(function (p) { return p.name; })).setRequired(true);
+  form.addListItem().setTitle('Your name').setChoiceValues(m.staff.filter(function (p) { return !p.former; }).map(function (p) { return p.name; })).setRequired(true);
   form.addCheckboxItem().setTitle('Which home games can you work?').setChoiceValues(gameChoices_(m)).setRequired(true);
   var spotNames = uniq_(m.spots.map(function (s) { return s.name; }));
   form.addCheckboxItem().setTitle('Spots you would like to work').setChoiceValues(spotNames);
@@ -802,11 +901,11 @@ function snapshot_(m) {
     spots: m.spots.map(function (s) { return { name: s.name, role: s.role, need: s.need, deck: s.deck, area: areas[s.name.toLowerCase()] || '' }; }),
     staff: m.staff.map(function (p) {
       return { name: p.name, group: p.group, home: p.home, locked: p.locked, phone: String(p.phone || ''),
-        roles: p.rawRoles, wont: p.rawWont, prefers: p.rawPrefers };
+        roles: p.rawRoles, wont: p.rawWont, prefers: p.rawPrefers, former: p.former };
     }),
     grid: m.grid, avail: m.avail, decks: m.decks,
     cells: m.grid.map(function (row, i) { return row.map(function (x, g) { return cellAt_(m, i, g); }); }),
-    counts: seasonCounts_(m)
+    counts: seasonCounts_(m), callouts: calloutCounts_(m)
   };
 }
 
@@ -835,16 +934,36 @@ function apiSetCell(pin, i, g, value) { checkPin_(pin); return withLock_(functio
   return snapshot_(m);
 }); }
 
-/** Someone dropped: clear their cell, mark them unavailable, return who could cover. */
-function apiDrop(pin, i, g) { checkPin_(pin); return withLock_(function () {
+/** Someone dropped: their cell says why (Sick, Called out, No-show) so the season keeps a record,
+ *  they're marked unavailable, the call-out is logged, and the app then shows who could cover. */
+function apiDrop(pin, i, g, reason) { checkPin_(pin); return withLock_(function () {
   var m = load_(); i = Number(i); g = Number(g);
+  reason = CALLOUT_REASONS.indexOf(reason) >= 0 ? reason : 'Called out';
   var spot = cellAt_(m, i, g).s;
-  m.grid[i][g] = ''; m.avail[i][g] = 'N';
-  writeCell_(i, g, '');
+  m.grid[i][g] = reason; m.avail[i][g] = 'N';
+  writeCell_(i, g, reason);
   ss_().getSheetByName('Availability').getRange(CFG.AVAIL_FIRST_ROW + i, CFG.FIRST_GAME_COL + g).setValue('N');
+  logCallout_(m, i, g, spot, reason, 'Web app');
   writeOpen_(m, g);
   var snap = snapshot_(m); snap.droppedSpot = spot; return snap;
 }); }
+
+/* ---------- call-out log ----------
+ * One line per call-out on a "Call-outs" tab (made the first time it's needed): when it was
+ * logged, the game, who, the spot they were in and why. The Schedule cell keeps the reason too.
+ */
+var CALLOUTS_TAB = 'Call-outs';
+function logCallout_(m, i, g, spot, reason, how) {
+  var ss = ss_(), sh = ss.getSheetByName(CALLOUTS_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(CALLOUTS_TAB);
+    sh.getRange(1, 1, 1, 6).setValues([['Logged at', 'Game', 'Name', 'Was working', 'Reason', 'Logged from']]);
+  }
+  var tz = (ss.getSpreadsheetTimeZone && ss.getSpreadsheetTimeZone()) || 'America/Chicago';
+  var game = (m.gameRows[g] && m.gameRows[g][0]) || m.labels[g] || '';
+  sh.getRange(lastRowIn_(sh, 1) + 1, 1, 1, 6).setValues([[Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm'),
+    "'" + game, m.staff[i].name, spot || '', reason, how]]);
+}
 
 function apiCandidates(pin, g, spotName) {
   checkPin_(pin);
@@ -873,9 +992,20 @@ function apiProblems(pin) { checkPin_(pin); var m = load_(); return problems_(m,
 
 function apiSaveStaff(pin, i, f) { checkPin_(pin); return withLock_(function () {
   i = Number(i);
-  ss_().getSheetByName('Staff').getRange(i + 2, 3, 1, 6).setValues([[
+  var sh = ss_().getSheetByName('Staff');
+  sh.getRange(i + 2, 3, 1, 6).setValues([[
     f.home || '', f.locked ? 'Yes' : 'No', f.roles || '', f.wont || '', f.prefers || '', f.phone || '']]);
-  return snapshot_(load_());
+  var fc = CFG.STAFF_FORMER_COL;
+  if (f.former || (sh.getMaxColumns() >= fc && String(sh.getRange(i + 2, fc).getValue()).trim())) {
+    if (sh.getMaxColumns() < fc) sh.insertColumnsAfter(sh.getMaxColumns(), fc - sh.getMaxColumns());
+    if (!String(sh.getRange(1, fc).getValue()).trim()) sh.getRange(1, fc).setValue('Former staff');
+    sh.getRange(i + 2, fc).setValue(f.former ? 'Yes' : '');
+  }
+  var m = load_(), snap = snapshot_(m);
+  var tag = 'Staff tab row ' + (i + 2) + ' (';
+  snap.warnings = staffProblems_(m).filter(function (s) { return s.indexOf(tag) === 0; })
+    .map(function (s) { return s.slice(s.indexOf('): ') + 3); });
+  return snap;
 }); }
 
 /* ---------- staff phone page ---------- */
@@ -884,7 +1014,7 @@ function last4_(phone) { return String(phone || '').replace(/\D/g, '').slice(-4)
 
 function findStaff_(m, name, code) {
   for (var i = 0; i < m.staff.length; i++) {
-    if (m.staff[i].name.toLowerCase() === String(name).trim().toLowerCase()) {
+    if (!m.staff[i].former && m.staff[i].name.toLowerCase() === String(name).trim().toLowerCase()) {
       var want = last4_(m.staff[i].phone);
       if (want && want !== String(code).trim()) throw new Error('That does not match the phone number we have for you. Ask Will to check it.');
       return i;
@@ -908,7 +1038,7 @@ function knownSpots_(m, list) {
   return uniq_((Array.isArray(list) ? list : []).map(function (x) { return byKey[String(x).trim().toLowerCase()]; }).filter(Boolean));
 }
 
-function apiStaffNames() { return load_().staff.map(function (p) { return p.name; }).sort(); }
+function apiStaffNames() { return uniq_(load_().staff.filter(function (p) { return p.name && !p.former; }).map(function (p) { return p.name; })).sort(); }
 
 function apiStaffMe(name, code) {
   var m = load_(); var i = findStaff_(m, name, code); var p = m.staff[i];
@@ -931,4 +1061,4 @@ function apiStaffSave(name, code, avail, wont, prefers) { return withLock_(funct
   return apiStaffMe(name, code);
 }); }
 
-/*NODE*/if (typeof module !== 'undefined') module.exports = { autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_ };
+/*NODE*/if (typeof module !== 'undefined') module.exports = { staffProblems_: staffProblems_, calloutCounts_: calloutCounts_, closest_: closest_, autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_ };
