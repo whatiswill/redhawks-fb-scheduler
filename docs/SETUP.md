@@ -17,7 +17,7 @@ Sheet: https://docs.google.com/spreadsheets/d/1g__pB_WyjE1m87DZCNbBPAfpec0wlyEHb
 5. Copy the **Web app URL**. That link is the app.
    - Manager screens: the link as is.
    - Staff phone page: the same link with `?page=staff` on the end. The Staff screen in the app shows it with a Copy button.
-6. Back in the sheet, reload the page. A **RedHawks Scheduler** menu appears. Choose **Set admin PIN for the web app** and pick a PIN. Until you do, the PIN is `redhawks`.
+6. Back in the sheet, reload the page. A **RedHawks Scheduler** menu appears. Choose **Set admin PIN for the web app** and pick a PIN. Until you do, the manager screens stay closed (there is no default PIN). Staff pages work either way.
 
 After changing the code later, use **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy** so the same link picks up the change.
 
@@ -29,9 +29,26 @@ After changing the code later, use **Deploy > Manage deployments > Edit (pencil)
 | Availability | Y or N per person per game. Staff fill this in from their phones. |
 | Staff | Home spot, "only works home spot" (grandfathered), roles they can work, spots they won't work, spots they prefer, phone. |
 | Spots | Every stand and how many people it needs. "Party deck" spots only count when the deck is sold. |
-| Games | Home schedule. Swap in the 2027 dates here when you have them; everything else follows. |
+| Games | Home schedule. Don't paste a new season over it: use **Start a new season** below, so old marks don't slide onto new dates. |
 
 Rows on Schedule, Availability and Staff line up by position. Add new people at the bottom of Staff, then run **RedHawks Scheduler > Add rows for new staff**.
+
+## Starting a new season
+
+Schedule and Availability line up with Games by position: column D is the first game on Games, column E the second, and so on. If you paste next year's games over this year's, every old mark slides onto a different date. So do it in one step:
+
+1. Add a tab named exactly **New games**. Paste next season's games into it from A1, in the same four columns as Games (Date, First pitch, Staff report, Opponent / promotion), one game per row. A header row is fine. The 2027 list is ready to paste.
+2. Choose **RedHawks Scheduler > Start a new season (saves a copy first)**. It checks the new games (real dates, in order, and later than this season), then shows what will happen.
+3. Type `NEW SEASON` and press OK.
+
+What it does, in this order:
+- Saves every tab of the current season into a new Google Sheet in your Drive, named like "RedHawks F&B Scheduler - 2026 season (saved 2026-12-25)", and checks the copy matches. If it doesn't, nothing is emptied.
+- Empties the game columns of Schedule (shifts, party deck sales, open spots) and Availability (every Y/N). Names in columns A to C stay.
+- Puts the new games on Games, writes the new dates across the top of Schedule and Availability, and refreshes the open-spots row.
+- Closes the old availability form and renames its answers tab (for example "2026 answers (old) 1"), because its game numbers point at the old dates. Make a new form afterwards.
+- Adds a line to a **Past seasons** tab with a link to the saved copy, and removes the New games tab.
+
+Staff and Spots are not touched: names, home spots, locked stands, no-gos, preferences and phones carry over. This only runs from the sheet menu, never from the web app or the staff link.
 
 ## What you can type in a Schedule cell
 
@@ -52,7 +69,7 @@ Anything else shows up under **Check for problems** so you can fix it. To teach 
 ## How auto-fill decides
 
 1. People locked to their stand get it whenever they're available.
-2. Everyone else with a home spot gets it if they're available and it has room.
+2. Everyone else with a home spot gets it if they're available and it has room. When more people share a home spot than it needs (for example Food Runners), whoever has worked the fewest games so far goes first.
 3. Remaining open spots are filled hardest-first (the spot with the fewest people who could work it), picking whoever prefers that spot, then alternates, then whoever has worked the fewest games so far.
 4. Nobody is ever placed where they said they won't work, on a game they marked N, or in a role they can't do.
 5. Anything you've already typed in a cell (including OFF) is left alone.
