@@ -34,6 +34,7 @@
   .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
   .b-ok { background: var(--s-green); color: var(--s-green-ink); }
   .b-bad { background: var(--s-red); color: var(--s-red-ink); }
+  .b-move { background: var(--s-blue); color: var(--s-blue-ink); }
   .areas { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
   .spot { display: flex; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); align-items: flex-start; }
   .spot:first-of-type { border-top: 0; }
@@ -309,7 +310,9 @@ if (MODE === 'admin') (function () {
         if (b.dataset.act === 'sell') {
           var who = prompt('Who bought ' + b.dataset.deck + '? (group name)', 'Group');
           if (who) call('apiSetDeck', PIN, b.dataset.deck, G, who).then(apply).then(function () {
-            if (confirm(b.dataset.deck + ' is sold. Fill its pourers now?')) call('apiAutoFill', PIN, G).then(apply);
+            if (confirm(b.dataset.deck + ' is sold. Fill its pourers now? Only this deck is filled.')) call('apiFillSpot', PIN, G, b.dataset.deck).then(apply).then(function (d) {
+              if (d && d.stillOpen) pickFor(b.dataset.deck, 'deck just sold');
+            });
           });
         } else if (confirm('Mark ' + b.dataset.deck + ' as not sold? Anyone scheduled there stays until you move them.')) {
           call('apiSetDeck', PIN, b.dataset.deck, G, '').then(apply);
@@ -355,7 +358,7 @@ if (MODE === 'admin') (function () {
     call('apiCandidates', PIN, G, spot).then(function (list) {
       var g = D.games[G];
       var html = '<h2>Who can cover ' + esc(spot) + '?</h2><div class="muted small">' + esc(g.label + ' · report ' + g.report) + (note ? ' · ' + esc(note) : '') + '</div>';
-      if (!list.length) html += '<p>Nobody is free. Everyone who can work it is unavailable, already placed, or has it as a no-go spot.</p>';
+      if (!list.length) html += '<p>Nobody is free. Everyone who can work it is unavailable, already placed, or has it as a no-go spot.</p><div id="mMoves" class="muted small">Looking for someone who could move over&hellip;</div>';
       html += list.map(function (c) {
         var sms = smsLink(c.phone, msgFor(c.idx, spot));
         return '<div class="cand"><div class="who"><b>' + esc(c.name) + '</b><div class="muted small">' + esc(c.why) + '</div></div>' +
@@ -370,6 +373,37 @@ if (MODE === 'admin') (function () {
       });
       $('modal').querySelectorAll('[data-put]').forEach(function (b) {
         b.onclick = function () { closeModal(); call('apiSetCell', PIN, Number(b.dataset.put), G, spot).then(apply); };
+      });
+      if (!list.length) showMoves(spot);
+    });
+  }
+
+  // Nobody free: suggest people already working an easier spot who could move. Will approves each move,
+  // then picks who covers the spot they left.
+  function showMoves(spot) {
+    call('apiMoves', PIN, G, spot).then(function (moves) {
+      var box = $('mMoves'); if (!box) return;
+      if (!moves.length) { box.textContent = 'Nobody working this game could move over without leaving another spot empty.'; return; }
+      box.className = '';
+      box.innerHTML = '<h3 style="margin:12px 0 4px">Could move over</h3><div class="muted small">Already working this game. Moving them is your call; you then pick who covers their old spot.</div>' +
+        moves.map(function (c) {
+          var sms = smsLink(c.phone, 'Hi ' + firstName(c.name) + ', could you work ' + spot + ' instead of ' + c.from + ' at the RedHawks game ' + D.games[G].label + '? - Will');
+          return '<div class="cand"><div class="who"><b>' + esc(c.name) + '</b> <span class="badge ' + (c.short ? 'b-bad">Move, leaves a gap' : 'b-move">Move') + '</span><div class="muted small">' + esc(c.why) + '</div></div>' +
+            (sms ? '<a class="btn" href="' + sms + '">Text</a>' : '') +
+            '<button class="btn primary" data-move="' + c.idx + '" data-from="' + esc(c.from) + '">Move here</button></div>';
+        }).join('');
+      box.querySelectorAll('[data-move]').forEach(function (b) {
+        b.onclick = function () {
+          var name = D.staff[Number(b.dataset.move)].name;
+          if (!confirm('Move ' + name + ' from ' + b.dataset.from + ' to ' + spot + '?')) return;
+          closeModal();
+          call('apiMove', PIN, Number(b.dataset.move), G, spot).then(apply).then(function (d) {
+            if (d && d.movedFrom && D.spots.some(function (s) { return lc(s.name) === lc(d.movedFrom); }) &&
+                neededSpots().some(function (s) { return lc(s.name) === lc(d.movedFrom) && whoIn(s.name).length < s.need; })) {
+              pickFor(d.movedFrom, name + ' moved to ' + spot);
+            }
+          });
+        };
       });
     });
   }

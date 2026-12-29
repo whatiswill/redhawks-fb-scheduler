@@ -77,8 +77,8 @@ Anything else shows up under **Check for problems** so you can fix it. To teach 
 ## Demo script for Thursday
 
 1. **Game day:** pick Fri 5/22 (home opener). Show the yellow "available" people, then press **Auto-fill this game**. Point out the badge showing what's still open and why.
-2. **Someone drops:** tap a name > **Dropped: find a replacement**. The list shows only people who are free, qualified and willing, ranked. Tap **Text & ask** (opens a pre-written text on your phone, marks them blue) or **Assign**.
-3. **Party deck sells:** tap **Deck sold**, type the group, and let it fill the pourers.
+2. **Someone drops:** tap a name > **Dropped: find a replacement**. The list shows only people who are free, qualified and willing, ranked. Tap **Text & ask** (opens a pre-written text on your phone, marks them blue) or **Assign**. If nobody is free, it lists people already working another spot in that game who could move over, marked **Move**: it says who is free to take their old spot, or flags **Move, leaves a gap** when nobody is. Nothing moves until you tap **Move here**; then it asks who should cover the spot they left. It never suggests a no-go spot, a role someone can't do, or moving a stand owner off their own stand.
+3. **Party deck sells:** tap **Deck sold**, type the group, and let it fill the pourers. Only that deck is filled; the rest of the game stays as it is. If it can't fill every pourer, the same cover list (with moves) opens for the deck.
 4. **Season:** the whole grid in your colors. **Auto-fill every game** builds the season in seconds.
 5. **Staff phone page:** open the `?page=staff` link on a phone, pick a name, enter the last 4 of their phone (demo: Taylor Brekke, 6568). Show availability, preferred and no-go spots, and their shifts.
 6. **Problems:** checks for anyone scheduled while unavailable, in a no-go spot, or outside their locked stand.

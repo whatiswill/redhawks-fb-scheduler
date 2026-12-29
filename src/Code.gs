@@ -200,6 +200,77 @@ function candidates_(model, g, sp, counts) {
   return out;
 }
 
+/**
+ * When nobody free can take a spot: people already working another spot in the same game who
+ * could move over. Suggestions only: Will approves every move. Never suggests a no-go spot, a
+ * role they can't do, someone marked not available, or moving a stand owner who only works
+ * their own stand. Best first: moves whose old spot is not needed or someone free can take it;
+ * then moves that would leave their old spot short (flagged), from spots more people can work.
+ */
+function moveCandidates_(model, g, sp, counts) {
+  counts = counts || seasonCounts_(model);
+  var target = sp.name.toLowerCase();
+  var needed = {};
+  neededSpots_(model, g).forEach(function (s) { needed[s.name.toLowerCase()] = s; });
+  function pool(s) {                                  // how many on the roster could ever work spot s
+    var n = 0, key = s.name.toLowerCase();
+    model.staff.forEach(function (q) {
+      if (q.wont.indexOf(key) >= 0) return;
+      if (q.home.toLowerCase() === key) { n++; return; }
+      if (!q.locked && q.roles.indexOf(String(s.role).toLowerCase()) >= 0) n++;
+    });
+    return n;
+  }
+  var targetPool = pool(sp), pools = {};
+  var out = [];
+  for (var i = 0; i < model.staff.length; i++) {
+    var p = model.staff[i], c = cellAt_(model, i, g);
+    // only plain confirmed spots: asked, noted ("Start 7:30") and unknown cells stay as they are
+    if (!c.w || c.a || c.n || c.u || !c.s) continue;
+    var from = c.s.toLowerCase();
+    if (from === target || p.locked) continue;
+    if (String(model.avail[i][g] || '').toUpperCase() !== 'Y') continue;
+    if (p.wont.indexOf(target) >= 0) continue;
+    if (p.home.toLowerCase() !== target && p.roles.indexOf(String(sp.role).toLowerCase()) < 0) continue;
+    var fromSp = needed[from], backfill = [], short = false;
+    if (fromSp && fromSp.need - filledCount_(model, g, fromSp.name) + 1 > 0) {
+      backfill = candidates_(model, g, fromSp, counts);
+      short = !backfill.length;
+    }
+    var score, why = ['now at ' + c.s];
+    if (short) {
+      var fp = pools[from] = pools[from] || pool(fromSp);
+      score = fp > targetPool ? 20 : 0;
+      why.push('leaves ' + c.s + ' short, nobody free for it');
+    } else if (backfill.length) {
+      score = 50 + Math.min(backfill.length, 9) * 5;
+      why.push(backfill.length + ' free for ' + c.s + ': ' + backfill.slice(0, 3).map(function (b) { return b.name; }).join(', '));
+    } else {
+      score = 100;
+      why.push(c.s + (fromSp ? ' stays full' : ' is not needed this game'));
+    }
+    if (p.prefers.indexOf(target) >= 0) { score += 3; why.push('prefers ' + sp.name); }
+    if (from === p.home.toLowerCase()) { score -= 3; why.push('leaves their home spot'); }
+    out.push({ idx: i, name: p.name, from: c.s, short: short, backfill: backfill.slice(0, 3).map(function (b) { return b.name; }),
+      score: score, why: why.join(', ') });
+  }
+  out.sort(function (a, b) { return b.score - a.score || counts[a.idx] - counts[b.idx] || a.name.localeCompare(b.name); });
+  return out;
+}
+
+/** Fills only one spot in one game from people who are free (used when a party deck sells late). */
+function fillSpot_(model, g, sp, counts) {
+  counts = counts || seasonCounts_(model);
+  var placed = [];
+  var isNeeded = neededSpots_(model, g).some(function (s) { return s.name.toLowerCase() === sp.name.toLowerCase(); });
+  while (isNeeded && sp.need - filledCount_(model, g, sp.name) > 0) {
+    var c = candidates_(model, g, sp, counts);
+    if (!c.length) break;
+    model.grid[c[0].idx][g] = sp.name; counts[c[0].idx]++; placed.push({ idx: c[0].idx, spot: sp.name });
+  }
+  return placed;
+}
+
 /** Fills empty cells for one game. Never touches a cell that already has something in it. */
 function autoFillGame_(model, g, counts) {
   counts = counts || seasonCounts_(model);
@@ -417,7 +488,16 @@ function menuFindReplacement() { runSafely_(function () {
   var hadIt = cellAt_(m, i, g).s.toLowerCase() === sp.name.toLowerCase();
   if (hadIt) { m.grid[i][g] = ''; m.avail[i][g] = 'N'; }
   var c = candidates_(m, g, sp).slice(0, 9);
-  if (!c.length) { ui.alert('Nobody is free for ' + sp.name + ' on ' + m.labels[g] + '.', 'Everyone who can work it is either unavailable, already placed, or has it as a no-go spot.', ui.ButtonSet.OK); return; }
+  if (!c.length) {
+    var mv = moveCandidates_(m, g, sp).slice(0, 6);
+    ui.alert('Nobody is free for ' + sp.name + ' on ' + m.labels[g] + '.',
+      'Everyone who can work it is either unavailable, already placed, or has it as a no-go spot.' +
+      (mv.length ? '\n\nYou could move someone who is already working (your call):\n' + mv.map(function (x, k) {
+        return (k + 1) + '. Move ' + x.name + ' (' + x.why + ')';
+      }).join('\n') + '\n\nTo move someone, type ' + sp.name + ' in their cell. Then select an empty cell in this game, run Find replacement again and type their old spot.' : ''),
+      ui.ButtonSet.OK);
+    return;
+  }
   var list = c.map(function (x, k) {
     var p = m.staff[x.idx];
     return (k + 1) + '. ' + x.name + '  (' + x.why + ')' + (p.phone ? '  ' + p.phone : '');
@@ -857,6 +937,45 @@ function apiCandidates(pin, g, spotName) {
   });
 }
 
+/** Nobody free for a spot: who could move over from an easier spot (Will approves each move). */
+function apiMoves(pin, g, spotName) {
+  checkPin_(pin);
+  var m = load_(); g = Number(g);
+  var sp = spotByName_(m, spotName);
+  return moveCandidates_(m, g, sp).slice(0, 9).map(function (c) {
+    return { idx: c.idx, name: c.name, from: c.from, short: c.short, why: c.why, phone: String(m.staff[c.idx].phone || '') };
+  });
+}
+
+/** Will approved a move: person i leaves their spot for spotName. Checks the rules again first. */
+function apiMove(pin, i, g, spotName) { checkPin_(pin); return withLock_(function () {
+  var m = load_(); i = Number(i); g = Number(g);
+  var sp = spotByName_(m, spotName);
+  var ok = moveCandidates_(m, g, sp).filter(function (c) { return c.idx === i; })[0];
+  if (!ok) throw new Error(m.staff[i].name + ' can no longer move to ' + sp.name + '. Reload and try again.');
+  m.grid[i][g] = sp.name; writeCell_(i, g, sp.name); writeOpen_(m, g);
+  var snap = snapshot_(m); snap.movedFrom = ok.from; snap.message = ok.name + ' moved from ' + ok.from + ' to ' + sp.name + '.';
+  return snap;
+}); }
+
+/** Fill one spot only (a party deck that just sold), from people who are free. */
+function apiFillSpot(pin, g, spotName) { checkPin_(pin); return withLock_(function () {
+  var m = load_(); g = Number(g);
+  var sp = spotByName_(m, spotName);
+  var placed = fillSpot_(m, g, sp, seasonCounts_(m));
+  if (placed.length) saveGames_(m, [g]);
+  var snap = snapshot_(m);
+  snap.stillOpen = Math.max(0, sp.need - filledCount_(m, g, sp.name));
+  snap.message = placed.length + ' placed at ' + sp.name + (snap.stillOpen ? ', ' + snap.stillOpen + ' still open.' : '.');
+  return snap;
+}); }
+
+function spotByName_(m, spotName) {
+  var sp = m.spots.filter(function (s) { return s.name.toLowerCase() === String(spotName).toLowerCase(); })[0];
+  if (!sp) throw new Error('Unknown spot: ' + spotName);
+  return sp;
+}
+
 function apiSetDeck(pin, deckName, g, text) { checkPin_(pin); return withLock_(function () {
   var sched = ss_().getSheetByName('Schedule');
   var rows = sched.getRange(CFG.SCHED_DECK_ROWS[0], 3, CFG.SCHED_DECK_ROWS.length, 1).getDisplayValues();
@@ -931,4 +1050,4 @@ function apiStaffSave(name, code, avail, wont, prefers) { return withLock_(funct
   return apiStaffMe(name, code);
 }); }
 
-/*NODE*/if (typeof module !== 'undefined') module.exports = { autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_ };
+/*NODE*/if (typeof module !== 'undefined') module.exports = { autoFillGame_: autoFillGame_, moveCandidates_: moveCandidates_, fillSpot_: fillSpot_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_ };
