@@ -221,7 +221,7 @@ function moveCandidates_(model, g, sp, counts) {
   function pool(s) {                                  // how many on the roster could ever work spot s
     var n = 0, key = s.name.toLowerCase();
     model.staff.forEach(function (q) {
-      if (q.wont.indexOf(key) >= 0) return;
+      if (q.former || q.wont.indexOf(key) >= 0) return;
       if (q.home.toLowerCase() === key) { n++; return; }
       if (!q.locked && q.roles.indexOf(String(s.role).toLowerCase()) >= 0) n++;
     });
@@ -234,7 +234,7 @@ function moveCandidates_(model, g, sp, counts) {
     // only plain confirmed spots: asked, noted ("Start 7:30") and unknown cells stay as they are
     if (!c.w || c.a || c.n || c.u || !c.s) continue;
     var from = c.s.toLowerCase();
-    if (from === target || p.locked) continue;
+    if (from === target || p.locked || p.former) continue;
     if (String(model.avail[i][g] || '').toUpperCase() !== 'Y') continue;
     if (p.wont.indexOf(target) >= 0) continue;
     if (p.home.toLowerCase() !== target && p.roles.indexOf(String(sp.role).toLowerCase()) < 0) continue;

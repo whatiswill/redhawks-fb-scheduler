@@ -62,6 +62,12 @@ var probs = C.problems_(m, ['5/7', '5/8', '5/9']);
 check(!probs.some(function (s) { return /^5\/7: Ivy Test is marked as former/.test(s); }), 'a past shift of former staff was flagged');
 has(probs, /^5\/9: Ivy Test is marked as former staff but is still scheduled\./, 'upcoming shift of former staff');
 
+// Former staff are never suggested to move over when nobody is free (and don't count as cover).
+var m3 = { spots: spots, staff: [person('Lee Test', { roles: ['Beer'], former: true }), person('Mo Test', { roles: ['Beer'] })],
+  grid: [['Leines'], ['Conc. Beer 6']], avail: [['Y'], ['Y']], decks: {}, gameRows: [['Fri 5/7/2027']], today: new Date(2027, 4, 1).getTime() };
+var mv = C.moveCandidates_(m3, 0, spots[0]).map(function (x) { return x.name; });
+check(mv.indexOf('Lee Test') < 0 && mv.indexOf('Mo Test') >= 0, 'move suggestions for Kona: ' + JSON.stringify(mv) + ', want Mo Test and not former Lee Test');
+
 // Call-outs: the reason stays in the cell, frees the spot and is counted.
 var idx = C.spotIndex_(spots);
 ['Sick', 'Called out', 'No-show', 'Dropped', 'no show', 'Callout'].forEach(function (v) {
