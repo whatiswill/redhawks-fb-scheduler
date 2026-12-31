@@ -34,6 +34,7 @@
   .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
   .b-ok { background: var(--s-green); color: var(--s-green-ink); }
   .b-bad { background: var(--s-red); color: var(--s-red-ink); }
+  .b-move { background: var(--s-blue); color: var(--s-blue-ink); }
   .areas { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
   .spot { display: flex; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); align-items: flex-start; }
   .spot:first-of-type { border-top: 0; }
@@ -75,6 +76,11 @@
   .gchip { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; font: inherit; text-align: left; }
   .gchip.y { background: var(--s-green); border-color: #a9d398; }
   .gchip.n { background: #fff; color: var(--muted); }
+  .gchip.q { background: #fff; border-style: dashed; }
+  .gchip .st { white-space: nowrap; flex: none; font-weight: 600; }
+  .gchip.q .st { color: var(--s-yellow-ink); }
+  .savebar { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0 14px; margin-top: 4px; }
+  .savebar .muted { text-align: center; margin-bottom: 6px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
   .chip { border: 1px solid var(--line); background: #fff; padding: 5px 10px; border-radius: 999px; font: inherit; font-size: 13px; cursor: pointer; }
   .chip.on { background: var(--ink); color: #fff; border-color: var(--ink); }
@@ -161,7 +167,7 @@
   <section id="v-problems" class="hide">
     <div class="card">
       <div class="row"><h2 class="grow" style="margin:0">Problems</h2><button class="btn" id="runProb">Check again</button></div>
-      <div class="muted small">Looks for people scheduled when they said they can't work, in a spot they won't work, outside a stand they're locked to, or stands with too many people.</div>
+      <div class="muted small">Looks for typos on the Staff tab (spot and role names that match nothing on the Spots tab), people scheduled when they said they can't work, in a spot they won't work, outside a stand they're locked to, former staff still scheduled, and stands with too many people.</div>
       <div id="probList" style="margin-top:10px"></div>
     </div>
   </section>
@@ -194,7 +200,10 @@
       <h3>Spots you'd like to work</h3><div class="chips" id="sPref"></div>
       <h3 style="margin-top:14px">Spots you won't work</h3><div class="chips" id="sWont"></div>
     </div>
-    <button class="btn primary" id="sSave" style="width:100%;padding:12px;margin-bottom:30px">Save my availability</button>
+    <div class="savebar">
+      <div class="small muted" id="sDirty"></div>
+      <button class="btn primary" id="sSave" style="width:100%;padding:12px">Save my availability</button>
+    </div>
   </div>
 </main>
 <? } ?>
@@ -226,13 +235,30 @@ function firstName(n) { return String(n).split(' ')[0]; }
 function smsLink(phone, body) { var d = String(phone || '').replace(/[^\d+]/g, ''); return d ? 'sms:' + d + '?&body=' + encodeURIComponent(body) : ''; }
 function spotOf(cell) { var v = String(cell || '').trim(); return v.charAt(0) === '?' ? v.slice(1).trim() : v; }
 function lc(s) { return String(s || '').toLowerCase(); }
+// Phones, iPads and Macs open sms: links in a texting app. Windows and Linux computers usually can't.
+var CAN_TEXT = /iPhone|iPad|iPod|Android|Macintosh|Mac OS X/i.test(navigator.userAgent);
+/** Calls opened() if the page loses focus soon after an sms: link is tapped (the texting app opened),
+ *  or notOpened() if nothing happened within 2.5 seconds. */
+function whenTextOpens(opened, notOpened) {
+  var done = false, t;
+  function off() { clearTimeout(t); window.removeEventListener('blur', hit); window.removeEventListener('pagehide', hit); document.removeEventListener('visibilitychange', vis); }
+  function hit() { if (done) return; done = true; off(); opened(); }
+  function vis() { if (document.hidden) hit(); }
+  window.addEventListener('blur', hit); window.addEventListener('pagehide', hit); document.addEventListener('visibilitychange', vis);
+  t = setTimeout(function () { if (done) return; done = true; off(); notOpened(); }, 2500);
+}
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).catch(function () { return fallback(); });
+  return Promise.resolve(fallback());
+  function fallback() { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e) {} ta.remove(); }
+}
 var NOCELL = { w: false, s: '', a: false, off: false, n: '', u: false };
-function cellOf(i, g) { return (D.cells && D.cells[i] && D.cells[i][g]) || NOCELL; }
 
 /* ====================== MANAGER ====================== */
 if (MODE === 'admin') (function () {
   var PIN = store('rh_pin') || '';
   var D = null, G = 0, VIEW = 'game';
+  function cellOf(i, g) { return (D && D.cells && D.cells[i] && D.cells[i][g]) || NOCELL; }
 
   function signIn(pin) {
     return call('apiLoad', pin).then(function (d) {
@@ -301,7 +327,9 @@ if (MODE === 'admin') (function () {
         if (b.dataset.act === 'sell') {
           var who = prompt('Who bought ' + b.dataset.deck + '? (group name)', 'Group');
           if (who) call('apiSetDeck', PIN, b.dataset.deck, G, who).then(apply).then(function () {
-            if (confirm(b.dataset.deck + ' is sold. Fill its pourers now?')) call('apiAutoFill', PIN, G).then(apply);
+            if (confirm(b.dataset.deck + ' is sold. Fill its pourers now? Only this deck is filled.')) call('apiFillSpot', PIN, G, b.dataset.deck).then(apply).then(function (d) {
+              if (d && d.stillOpen) pickFor(b.dataset.deck, 'deck just sold');
+            });
           });
         } else if (confirm('Mark ' + b.dataset.deck + ' as not sold? Anyone scheduled there stays until you move them.')) {
           call('apiSetDeck', PIN, b.dataset.deck, G, '').then(apply);
@@ -327,6 +355,7 @@ if (MODE === 'admin') (function () {
     D.spots.forEach(function (s) { known[lc(s.name)] = 1; });
     D.staff.forEach(function (p, i) {
       var c = String(D.grid[i][G] || '').trim(), pc = cellOf(i, G);
+      if (p.former && !pc.w) return;
       if (!c && D.avail[i][G] === 'Y') spare.push('<button class="pill p-yellow" data-i="' + i + '">' + esc(p.name) + '</button>');
       else if (!pc.w) out.push('<button class="pill p-grey" data-i="' + i + '">' + esc(p.name) + (c ? ' (' + esc(pc.n || (pc.off ? 'off' : c)) + ')' : '') + '</button>');
       else if (!pc.s || !known[lc(pc.s)]) spare.push('<button class="pill p-green" data-i="' + i + '">' + esc(p.name) + ': ' + esc(c) + '</button>');
@@ -347,21 +376,75 @@ if (MODE === 'admin') (function () {
     call('apiCandidates', PIN, G, spot).then(function (list) {
       var g = D.games[G];
       var html = '<h2>Who can cover ' + esc(spot) + '?</h2><div class="muted small">' + esc(g.label + ' · report ' + g.report) + (note ? ' · ' + esc(note) : '') + '</div>';
-      if (!list.length) html += '<p>Nobody is free. Everyone who can work it is unavailable, already placed, or has it as a no-go spot.</p>';
+      if (!list.length) html += '<p>Nobody is free. Everyone who can work it is unavailable, already placed, or has it as a no-go spot.</p><div id="mMoves" class="muted small">Looking for someone who could move over&hellip;</div>';
+      // A person turns blue (asked) only once a text to them could actually open, or when you say you asked them.
       html += list.map(function (c) {
         var sms = smsLink(c.phone, msgFor(c.idx, spot));
-        return '<div class="cand"><div class="who"><b>' + esc(c.name) + '</b><div class="muted small">' + esc(c.why) + '</div></div>' +
-          (sms ? '<a class="btn" href="' + sms + '" data-ask="' + c.idx + '">Text &amp; ask</a>' : '<button class="btn" data-ask="' + c.idx + '">Ask</button>') +
-          '<button class="btn primary" data-put="' + c.idx + '">Assign</button></div>';
+        var ask = sms && CAN_TEXT ? '<a class="btn" href="' + sms + '" data-text="' + c.idx + '">Text &amp; ask</a>'
+          : (sms ? '<button class="btn" data-copy="' + c.idx + '">Copy text</button>' : '') + '<button class="btn" data-ask="' + c.idx + '">Mark asked</button>';
+        return '<div class="cand" id="cand' + c.idx + '"><div class="who"><b>' + esc(c.name) + '</b><div class="muted small">' + esc(c.why) +
+          (sms && !CAN_TEXT ? ' · ' + esc(c.phone) : '') + '</div></div>' + ask +
+          '<button class="btn primary" data-put="' + c.idx + '">Assign</button><div class="small muted hide" style="flex-basis:100%"></div></div>';
       }).join('');
       html += '<div class="row" style="margin-top:12px"><button class="btn grow" id="mClose">Close</button></div>';
       openModal(html);
       $('mClose').onclick = closeModal;
-      $('modal').querySelectorAll('[data-ask]').forEach(function (b) {
-        b.addEventListener('click', function () { var i = Number(b.dataset.ask); setTimeout(function () { closeModal(); call('apiSetCell', PIN, i, G, '? ' + spot).then(apply); }, 50); });
+      function markAsked(i) { closeModal(); call('apiSetCell', PIN, i, G, '? ' + spot).then(apply); }
+      var byIdx = {}; list.forEach(function (c) { byIdx[c.idx] = c; });
+      $('modal').querySelectorAll('[data-text]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var i = Number(b.dataset.text), row = $('cand' + i), note = row.lastElementChild;
+          whenTextOpens(function () { markAsked(i); }, function () {
+            note.innerHTML = 'No texting app opened, so ' + esc(firstName(byIdx[i].name)) + ' is not marked asked. ' +
+              '<button class="btn small" data-copy="' + i + '">Copy text</button> <button class="btn small" data-ask="' + i + '">Mark asked</button>';
+            note.classList.remove('hide');
+            wireAsk(note);
+          });
+        });
       });
+      function wireAsk(root) {
+        root.querySelectorAll('[data-ask]').forEach(function (b) { b.onclick = function () { markAsked(Number(b.dataset.ask)); }; });
+        root.querySelectorAll('[data-copy]').forEach(function (b) {
+          b.onclick = function () {
+            var c = byIdx[Number(b.dataset.copy)];
+            copyText(msgFor(c.idx, spot)).then(function () { toast('Text copied. Send it to ' + c.name + ' at ' + c.phone + ', then tap Mark asked.'); });
+          };
+        });
+      }
+      wireAsk($('modal'));
       $('modal').querySelectorAll('[data-put]').forEach(function (b) {
         b.onclick = function () { closeModal(); call('apiSetCell', PIN, Number(b.dataset.put), G, spot).then(apply); };
+      });
+      if (!list.length) showMoves(spot);
+    });
+  }
+
+  // Nobody free: suggest people already working an easier spot who could move. Will approves each move,
+  // then picks who covers the spot they left.
+  function showMoves(spot) {
+    call('apiMoves', PIN, G, spot).then(function (moves) {
+      var box = $('mMoves'); if (!box) return;
+      if (!moves.length) { box.textContent = 'Nobody already working this game can move over to it either.'; return; }
+      box.className = '';
+      box.innerHTML = '<h3 style="margin:12px 0 4px">Could move over</h3><div class="muted small">Already working this game. Moving them is your call; you then pick who covers their old spot.</div>' +
+        moves.map(function (c) {
+          var sms = smsLink(c.phone, 'Hi ' + firstName(c.name) + ', could you work ' + spot + ' instead of ' + c.from + ' at the RedHawks game ' + D.games[G].label + '? - Will');
+          return '<div class="cand"><div class="who"><b>' + esc(c.name) + '</b> <span class="badge ' + (c.short ? 'b-bad">Move, leaves a gap' : 'b-move">Move') + '</span><div class="muted small">' + esc(c.why) + '</div></div>' +
+            (sms ? '<a class="btn" href="' + sms + '">Text</a>' : '') +
+            '<button class="btn primary" data-move="' + c.idx + '" data-from="' + esc(c.from) + '">Move here</button></div>';
+        }).join('');
+      box.querySelectorAll('[data-move]').forEach(function (b) {
+        b.onclick = function () {
+          var name = D.staff[Number(b.dataset.move)].name;
+          if (!confirm('Move ' + name + ' from ' + b.dataset.from + ' to ' + spot + '?')) return;
+          closeModal();
+          call('apiMove', PIN, Number(b.dataset.move), G, spot).then(apply).then(function (d) {
+            if (d && d.movedFrom && D.spots.some(function (s) { return lc(s.name) === lc(d.movedFrom); }) &&
+                neededSpots().some(function (s) { return lc(s.name) === lc(d.movedFrom) && whoIn(s.name).length < s.need; })) {
+              pickFor(d.movedFrom, name + ' moved to ' + spot);
+            }
+          });
+        };
       });
     });
   }
@@ -373,7 +456,9 @@ if (MODE === 'admin') (function () {
     var html = '<h2>' + esc(p.name) + '</h2><div class="muted small">' + esc(D.games[G].label) + ' · ' +
       (working ? (asked ? 'Asked to work ' : 'Working ') + esc(spot || 'a spot not set yet') : (D.avail[i][G] === 'Y' && !cell ? 'Available, not scheduled' : (cell ? 'Off' : 'Not available'))) +
       (pc.n ? ' · Note: ' + esc(pc.n) : '') +
-      (p.home ? ' · Home spot: ' + esc(p.home) + (p.locked ? ' (only works here)' : '') : ' · Alternate') + '</div>' +
+      (p.home ? ' · Home spot: ' + esc(p.home) + (p.locked ? ' (only works here)' : '') : ' · Alternate') +
+      (D.callouts && D.callouts[i] ? ' · ' + D.callouts[i] + ' call-out' + (D.callouts[i] > 1 ? 's' : '') + ' this season' : '') +
+      (p.former ? ' · Former staff' : '') + '</div>' +
       (p.wont.length ? '<div class="small" style="margin-top:6px">Won\'t work: ' + esc(p.wont.join(', ')) + '</div>' : '') +
       (p.prefers.length ? '<div class="small">Prefers: ' + esc(p.prefers.join(', ')) + '</div>' : '') +
       '<div style="display:grid;gap:8px;margin-top:14px">';
@@ -393,7 +478,24 @@ if (MODE === 'admin') (function () {
         if (a === 'remove') { closeModal(); call('apiSetCell', PIN, i, G, '').then(apply); }
         if (a === 'off') { closeModal(); call('apiSetCell', PIN, i, G, 'OFF').then(apply); }
         if (a === 'place') { var s = $('mSpot').value; if (!s) return; closeModal(); call('apiSetCell', PIN, i, G, s).then(apply); }
-        if (a === 'drop') { closeModal(); call('apiDrop', PIN, i, G).then(apply).then(function (d) { pickFor(d.droppedSpot, p.name + ' dropped'); }); }
+        if (a === 'drop') dropReason(i);
+      };
+    });
+  }
+
+  // Ask why before clearing the shift, so the cell keeps a record (Sick, Called out, No-show).
+  function dropReason(i) {
+    var p = D.staff[i];
+    openModal('<h2>Why is ' + esc(firstName(p.name)) + ' out?</h2><div class="muted small">' + esc(D.games[G].label) +
+      ' · Their cell will say this, it counts as a call-out on the Staff screen, and it goes on the Call-outs tab.</div>' +
+      '<div style="display:grid;gap:8px;margin-top:14px">' +
+      ['Sick', 'Called out', 'No-show'].map(function (r) { return '<button class="btn" data-r="' + r + '">' + r + '</button>'; }).join('') +
+      '<button class="btn" id="mClose">Cancel</button></div>');
+    $('mClose').onclick = closeModal;
+    $('modal').querySelectorAll('[data-r]').forEach(function (b) {
+      b.onclick = function () {
+        closeModal();
+        call('apiDrop', PIN, i, G, b.dataset.r).then(apply).then(function (d) { pickFor(d.droppedSpot, p.name + ': ' + lc(b.dataset.r)); });
       };
     });
   }
@@ -411,6 +513,7 @@ if (MODE === 'admin') (function () {
     var h = '<thead><tr><th class="who">Name</th>' + D.games.map(function (g, k) { return '<th data-g="' + k + '" title="' + esc(g.promo) + '">' + esc(g.label) + '</th>'; }).join('') + '</tr></thead><tbody>';
     var lastGroup = null;
     D.staff.forEach(function (p, i) {
+      if (p.former) return;
       if (p.group !== lastGroup) { lastGroup = p.group; h += '<tr><td class="who grp">' + esc(p.group || 'Other') + '</td><td class="grp" colspan="' + D.games.length + '"></td></tr>'; }
       h += '<tr><td class="who" title="' + esc(p.home) + '">' + esc(p.name) + ' <span class="muted">' + D.counts[i] + '</span></td>' +
         D.grid[i].map(function (c, g) { return '<td class="c ' + cls(i, g) + '" data-g="' + g + '" title="' + esc(c) + '">' + esc(cellOf(i, g).s || spotOf(c)) + '</td>'; }).join('') + '</tr>';
@@ -420,17 +523,29 @@ if (MODE === 'admin') (function () {
   }
 
   /* ---- staff ---- */
+  var SHOW_FORMER = false;
   function renderStaff() {
     $('staffLink').value = APP_URL ? APP_URL + '?page=staff' : '(deploy the web app to get the link)';
     $('copyLink').onclick = function () { $('staffLink').select(); try { document.execCommand('copy'); toast('Copied'); } catch (e) {} };
-    var h = '<tr><th>Name</th><th>Home spot</th><th>Can work</th><th>Won\'t work</th><th>Prefers</th><th>Games</th></tr>', last = null;
-    D.staff.forEach(function (p, i) {
-      if (p.group !== last) { last = p.group; h += '<tr><td colspan="6" style="background:#f6f7f9;font-weight:700" class="muted">' + esc(p.group || 'Other') + '</td></tr>'; }
-      h += '<tr class="click" data-i="' + i + '"><td><b>' + esc(p.name) + '</b><div class="muted small">' + esc(p.phone) + '</div></td><td>' + esc(p.home || '-') +
+    var h = '<tr><th>Name</th><th>Home spot</th><th>Can work</th><th>Won\'t work</th><th>Prefers</th><th>Games</th><th>Call-outs</th></tr>', last = null;
+    function row(p, i) {
+      return '<tr class="click" data-i="' + i + '"><td><b>' + esc(p.name) + '</b><div class="muted small">' + esc(p.phone) + '</div></td><td>' + esc(p.home || '-') +
         (p.locked ? ' <span class="badge b-ok">only here</span>' : '') + '</td><td class="small">' + esc(p.roles.join(', ')) + '</td><td class="small">' + esc(p.wont.join(', ')) +
-        '</td><td class="small">' + esc(p.prefers.join(', ')) + '</td><td>' + D.counts[i] + '</td></tr>';
+        '</td><td class="small">' + esc(p.prefers.join(', ')) + '</td><td>' + D.counts[i] + '</td><td>' + ((D.callouts && D.callouts[i]) || '') + '</td></tr>';
+    }
+    var former = [];
+    D.staff.forEach(function (p, i) {
+      if (p.former) { former.push(i); return; }
+      if (p.group !== last) { last = p.group; h += '<tr><td colspan="7" style="background:#f6f7f9;font-weight:700" class="muted">' + esc(p.group || 'Other') + '</td></tr>'; }
+      h += row(p, i);
     });
+    if (former.length) {
+      h += '<tr><td colspan="7" style="background:#f6f7f9;font-weight:700" class="muted">Former staff (' + former.length + '): never scheduled, hidden from the staff page' +
+        (SHOW_FORMER ? '' : ' <button class="btn small" id="showFormer">Show</button>') + '</td></tr>';
+      if (SHOW_FORMER) former.forEach(function (i) { h += row(D.staff[i], i); });
+    }
     $('staffTbl').innerHTML = h;
+    if ($('showFormer')) $('showFormer').onclick = function (e) { e.stopPropagation(); SHOW_FORMER = true; renderStaff(); };
     $('staffTbl').querySelectorAll('tr.click').forEach(function (tr) { tr.onclick = function () { editStaff(Number(tr.dataset.i)); }; });
   }
   function editStaff(i) {
@@ -443,11 +558,18 @@ if (MODE === 'admin') (function () {
       '<label class="small">Won\'t work (spots)<br><input type="text" id="eWont" style="width:100%" value="' + esc(p.wont.join(', ')) + '"></label>' +
       '<label class="small">Prefers (spots)<br><input type="text" id="ePref" style="width:100%" value="' + esc(p.prefers.join(', ')) + '"></label>' +
       '<label class="small">Phone<br><input type="tel" id="ePhone" style="width:100%" value="' + esc(p.phone) + '"></label>' +
+      '<label class="small"><input type="checkbox" id="eFormer"' + (p.former ? ' checked' : '') + '> Former staff: left the team. Never scheduled and hidden, but their past shifts stay.</label>' +
       '<div class="row"><button class="btn grow" id="mClose">Cancel</button><button class="btn primary grow" id="eSave">Save</button></div></div>');
     $('mClose').onclick = closeModal;
     $('eSave').onclick = function () {
-      var f = { home: $('eHome').value, locked: $('eLocked').checked, roles: $('eRoles').value, wont: $('eWont').value, prefers: $('ePref').value, phone: $('ePhone').value };
-      closeModal(); call('apiSaveStaff', PIN, i, f).then(apply).then(function () { toast('Saved'); });
+      var f = { home: $('eHome').value, locked: $('eLocked').checked, roles: $('eRoles').value, wont: $('eWont').value, prefers: $('ePref').value, phone: $('ePhone').value, former: $('eFormer').checked };
+      closeModal(); call('apiSaveStaff', PIN, i, f).then(apply).then(function (d) {
+        if (d.warnings && d.warnings.length) {
+          openModal('<h2>Saved, but check this</h2><ul>' + d.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') +
+            '</ul><div class="row"><button class="btn grow" id="mClose">OK</button></div>');
+          $('mClose').onclick = closeModal;
+        } else toast('Saved');
+      });
     };
   }
 
@@ -463,7 +585,7 @@ if (MODE === 'admin') (function () {
 
 /* ====================== STAFF PHONE PAGE ====================== */
 if (MODE === 'staff') (function () {
-  var ME = null, NAME = store('rh_name') || '', CODE = store('rh_code') || '';
+  var ME = null, NAME = store('rh_name') || '', CODE = store('rh_code') || '', DIRTY = false, SAVING = false;
   call('apiStaffNames').then(function (names) {
     $('sName').innerHTML += names.map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('');
     if (NAME) { $('sName').value = NAME; $('sCode').value = CODE; go(); }
@@ -472,12 +594,23 @@ if (MODE === 'staff') (function () {
   function go() {
     var n = $('sName').value, c = $('sCode').value.trim();
     if (!n) { $('sErr').textContent = 'Choose your name first.'; return; }
+    $('sErr').textContent = '';
     call('apiStaffMe', n, c).then(function (me) {
-      NAME = n; CODE = c; store('rh_name', n); store('rh_code', c); ME = me;
+      NAME = n; CODE = c; store('rh_name', n); store('rh_code', c); ME = me; DIRTY = false; remember();
+      $('toast').style.display = 'none';   // an earlier "wrong code" message shouldn't hang over the page
       $('sLogin').classList.add('hide'); $('sMain').classList.remove('hide'); draw();
-    }, function (e) { $('sErr').textContent = e.message; });
+    }, function (e) { $('sErr').textContent = e.message; store('rh_code', null); });   // don't retry a wrong saved code on every visit
   }
-  $('sOut').onclick = function () { store('rh_name', null); store('rh_code', null); location.reload(); };
+  $('sOut').onclick = function () {
+    if (DIRTY && !confirm('You have changes that are not saved. Leave anyway?')) return;
+    DIRTY = false; store('rh_name', null); store('rh_code', null); location.reload();
+  };
+  window.addEventListener('beforeunload', function (e) { if (DIRTY) { e.preventDefault(); e.returnValue = ''; } });
+  // What the sheet held when the page loaded. Saving sends only what differs from it.
+  var ORIG = null;
+  function remember() { ORIG = { avail: ME.games.map(function (g) { return g.avail; }), wont: ME.wont.slice().sort().join('|'), prefers: ME.prefers.slice().sort().join('|') }; }
+  function changed() { DIRTY = true; draw(); }
+  function when(g) { return (g.day ? g.day + ' ' : '') + g.label; }
   function draw() {
     $('sHello').textContent = 'Hi ' + firstName(ME.name);
     $('sHome').textContent = ME.home ? 'Your home spot: ' + ME.home : 'You are an alternate, so you fill in wherever we need you.';
@@ -485,29 +618,46 @@ if (MODE === 'staff') (function () {
     $('sShifts').innerHTML = shifts.length ? shifts.map(function (g) {
       var asked = g.cell ? g.cell.a : g.shift.charAt(0) === '?';
       var where = (g.cell && g.cell.s) || (g.cell ? 'Spot to be set' : spotOf(g.shift));
-      return '<div class="shift"><b>' + esc(g.label) + '</b> &middot; ' + esc(where) + (g.cell && g.cell.n ? ' <span class="muted small">(' + esc(g.cell.n) + ')</span>' : '') +
+      return '<div class="shift"><b>' + esc(when(g)) + '</b> &middot; ' + esc(where) + (g.cell && g.cell.n ? ' <span class="muted small">(' + esc(g.cell.n) + ')</span>' : '') +
         (asked ? ' <span class="badge" style="background:var(--s-blue);color:var(--s-blue-ink)">Will asked you, please reply</span>' : '') +
         '<div class="muted small">Report ' + esc(g.report) + ' · First pitch ' + esc(g.pitch) + ' · ' + esc(g.promo) + '</div></div>';
     }).join('') : '<span class="muted small">No shifts yet. Will posts the schedule after everyone sends availability.</span>';
+    // Three states: Y, N, and blank (never answered). Blank is not the same as "can't".
     $('sGames').innerHTML = ME.games.map(function (g, k) {
-      return '<button class="gchip ' + (g.avail === 'Y' ? 'y' : 'n') + '" data-k="' + k + '"><span><b>' + esc(g.label) + '</b> <span class="small">' + esc(g.pitch) + '</span><br><span class="small muted">' + esc(g.promo) + '</span></span><span>' + (g.avail === 'Y' ? 'Can work' : 'Can\'t') + '</span></button>';
+      var c = g.avail === 'Y' ? 'y' : (g.avail === 'N' ? 'n' : 'q');
+      var st = g.avail === 'Y' ? 'Can work' : (g.avail === 'N' ? 'Can\'t' : 'Not answered');
+      return '<button class="gchip ' + c + '" data-k="' + k + '"><span><b>' + esc(when(g)) + '</b> <span class="small">' + esc(g.pitch) + '</span><br><span class="small muted">' + esc(g.promo) + '</span></span><span class="st">' + st + '</span></button>';
     }).join('');
-    $('sGames').querySelectorAll('.gchip').forEach(function (b) { b.onclick = function () { var g = ME.games[Number(b.dataset.k)]; g.avail = g.avail === 'Y' ? 'N' : 'Y'; draw(); }; });
-    chips('sPref', 'prefers', ''); chips('sWont', 'wont', 'no');
+    $('sGames').querySelectorAll('.gchip').forEach(function (b) { b.onclick = function () { var g = ME.games[Number(b.dataset.k)]; g.avail = g.avail === 'Y' ? 'N' : 'Y'; changed(); }; });
+    chips('sPref', 'prefers', '', 'wont'); chips('sWont', 'wont', 'no', 'prefers');
+    var open = ME.games.filter(function (g) { return g.avail !== 'Y' && g.avail !== 'N'; }).length;
+    $('sDirty').textContent = SAVING ? 'Saving...' : (DIRTY ? 'You have changes that are not saved yet.' : (open ? open + ' game' + (open > 1 ? 's' : '') + ' not answered yet.' : 'Everything is saved.'));
+    $('sSave').disabled = SAVING;
   }
-  function chips(el, key, extra) {
+  // A spot can't be both "like to work" and "won't work": picking it in one list takes it out of the other.
+  function chips(el, key, extra, other) {
     $(el).innerHTML = ME.spots.map(function (s) { var on = ME[key].indexOf(lc(s)) >= 0; return '<button class="chip ' + extra + (on ? ' on' : '') + '" data-s="' + esc(s) + '">' + esc(s) + '</button>'; }).join('');
     $(el).querySelectorAll('.chip').forEach(function (b) {
-      b.onclick = function () { var s = lc(b.dataset.s), a = ME[key], k = a.indexOf(s); if (k >= 0) a.splice(k, 1); else a.push(s); draw(); };
+      b.onclick = function () {
+        var s = lc(b.dataset.s), a = ME[key], k = a.indexOf(s);
+        if (k >= 0) a.splice(k, 1);
+        else { a.push(s); var o = ME[other].indexOf(s); if (o >= 0) ME[other].splice(o, 1); }
+        changed();
+      };
     });
   }
-  $('sAll').onclick = function () { ME.games.forEach(function (g) { g.avail = 'Y'; }); draw(); };
-  $('sNone').onclick = function () { ME.games.forEach(function (g) { g.avail = 'N'; }); draw(); };
+  $('sAll').onclick = function () { ME.games.forEach(function (g) { g.avail = 'Y'; }); changed(); };
+  $('sNone').onclick = function () { ME.games.forEach(function (g) { g.avail = 'N'; }); changed(); };
   $('sSave').onclick = function () {
+    if (SAVING) return;
     var names = {}; ME.spots.forEach(function (s) { names[lc(s)] = s; });
-    call('apiStaffSave', NAME, CODE, ME.games.map(function (g) { return g.avail; }),
-      ME.wont.map(function (s) { return names[s] || s; }), ME.prefers.map(function (s) { return names[s] || s; }))
-      .then(function (me) { ME = me; draw(); toast('Saved. Thanks!'); });
+    SAVING = true; draw();
+    var games = [];
+    ME.games.forEach(function (g, k) { if (g.avail !== ORIG.avail[k] && (g.avail === 'Y' || g.avail === 'N')) games.push({ g: k, label: g.label, avail: g.avail }); });
+    function list(key) { return ME[key].slice().sort().join('|') === ORIG[key] ? null : ME[key].map(function (s) { return names[s] || s; }); }
+    call('apiStaffSave', NAME, CODE, games, list('wont'), list('prefers'))
+      .then(function (me) { ME = me; SAVING = false; DIRTY = false; remember(); draw(); toast('Saved. Thanks!'); },
+            function () { SAVING = false; draw(); });
   };
 })();
 </script>
