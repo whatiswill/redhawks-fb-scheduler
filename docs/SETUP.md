@@ -17,7 +17,7 @@ Sheet: https://docs.google.com/spreadsheets/d/1g__pB_WyjE1m87DZCNbBPAfpec0wlyEHb
 5. Copy the **Web app URL**. That link is the app.
    - Manager screens: the link as is.
    - Staff phone page: the same link with `?page=staff` on the end. The Staff screen in the app shows it with a Copy button.
-6. Back in the sheet, reload the page. A **RedHawks Scheduler** menu appears. Choose **Set admin PIN for the web app** and pick a PIN. Until you do, the PIN is `redhawks`.
+6. Back in the sheet, reload the page. A **RedHawks Scheduler** menu appears. Choose **Set admin PIN for the web app** and pick a PIN. Until you do, the manager screens stay closed (there is no default PIN). Staff pages work either way.
 
 After changing the code later, use **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy** so the same link picks up the change.
 
@@ -83,8 +83,8 @@ Anything else shows up under **Check for problems** so you can fix it. To teach 
 ## Demo script for Thursday
 
 1. **Game day:** pick Fri 5/22 (home opener). Show the yellow "available" people, then press **Auto-fill this game**. Point out the badge showing what's still open and why.
-2. **Someone drops:** tap a name > **Dropped: find a replacement** > pick why (Sick, Called out, No-show). Their cell keeps the reason, so the season has a record, and a line goes on the Call-outs tab. The list shows only people who are free, qualified and willing, ranked. Tap **Text & ask** (opens a pre-written text on your phone and marks them blue once the texting app opens) or **Assign**. On a Windows or Linux computer, which can't send texts, the buttons are **Copy text** and **Mark asked** instead, so nobody turns blue until you've actually asked them.
-3. **Party deck sells:** tap **Deck sold**, type the group, and let it fill the pourers.
+2. **Someone drops:** tap a name > **Dropped: find a replacement** > pick why (Sick, Called out, No-show). Their cell keeps the reason, so the season has a record, and a line goes on the Call-outs tab. The list shows only people who are free, qualified and willing, ranked. Tap **Text & ask** (opens a pre-written text on your phone and marks them blue once the texting app opens) or **Assign**. On a Windows or Linux computer, which can't send texts, the buttons are **Copy text** and **Mark asked** instead, so nobody turns blue until you've actually asked them. If nobody is free, it lists people already working another spot in that game who could move over, marked **Move**: it says who is free to take their old spot, or flags **Move, leaves a gap** when nobody is. Nothing moves until you tap **Move here**; then it asks who should cover the spot they left. It never suggests a no-go spot, a role someone can't do, or moving a stand owner off their own stand.
+3. **Party deck sells:** tap **Deck sold**, type the group, and let it fill the pourers. Only that deck is filled; the rest of the game stays as it is. If it can't fill every pourer, the same cover list (with moves) opens for the deck.
 4. **Season:** the whole grid in your colors. **Auto-fill every game** builds the season in seconds.
 5. **Staff phone page:** open the `?page=staff` link on a phone, pick a name, enter the last 4 of their phone (demo: Taylor Brekke, 6568). Show availability, preferred and no-go spots, and their shifts.
 6. **Problems:** checks for anyone scheduled while unavailable, in a no-go spot, or outside their locked stand.
