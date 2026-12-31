@@ -383,7 +383,7 @@ if (MODE === 'admin') (function () {
   function showMoves(spot) {
     call('apiMoves', PIN, G, spot).then(function (moves) {
       var box = $('mMoves'); if (!box) return;
-      if (!moves.length) { box.textContent = 'Nobody working this game could move over without leaving another spot empty.'; return; }
+      if (!moves.length) { box.textContent = 'Nobody already working this game can move over to it either.'; return; }
       box.className = '';
       box.innerHTML = '<h3 style="margin:12px 0 4px">Could move over</h3><div class="muted small">Already working this game. Moving them is your call; you then pick who covers their old spot.</div>' +
         moves.map(function (c) {
@@ -516,16 +516,19 @@ if (MODE === 'staff') (function () {
     if (!n) { $('sErr').textContent = 'Choose your name first.'; return; }
     $('sErr').textContent = '';
     call('apiStaffMe', n, c).then(function (me) {
-      NAME = n; CODE = c; store('rh_name', n); store('rh_code', c); ME = me; DIRTY = false;
+      NAME = n; CODE = c; store('rh_name', n); store('rh_code', c); ME = me; DIRTY = false; remember();
       $('toast').style.display = 'none';   // an earlier "wrong code" message shouldn't hang over the page
       $('sLogin').classList.add('hide'); $('sMain').classList.remove('hide'); draw();
-    }, function (e) { $('sErr').textContent = e.message; });
+    }, function (e) { $('sErr').textContent = e.message; store('rh_code', null); });   // don't retry a wrong saved code on every visit
   }
   $('sOut').onclick = function () {
     if (DIRTY && !confirm('You have changes that are not saved. Leave anyway?')) return;
     DIRTY = false; store('rh_name', null); store('rh_code', null); location.reload();
   };
   window.addEventListener('beforeunload', function (e) { if (DIRTY) { e.preventDefault(); e.returnValue = ''; } });
+  // What the sheet held when the page loaded. Saving sends only what differs from it.
+  var ORIG = null;
+  function remember() { ORIG = { avail: ME.games.map(function (g) { return g.avail; }), wont: ME.wont.slice().sort().join('|'), prefers: ME.prefers.slice().sort().join('|') }; }
   function changed() { DIRTY = true; draw(); }
   function when(g) { return (g.day ? g.day + ' ' : '') + g.label; }
   function draw() {
@@ -569,9 +572,11 @@ if (MODE === 'staff') (function () {
     if (SAVING) return;
     var names = {}; ME.spots.forEach(function (s) { names[lc(s)] = s; });
     SAVING = true; draw();
-    call('apiStaffSave', NAME, CODE, ME.games.map(function (g) { return g.avail; }),
-      ME.wont.map(function (s) { return names[s] || s; }), ME.prefers.map(function (s) { return names[s] || s; }))
-      .then(function (me) { ME = me; SAVING = false; DIRTY = false; draw(); toast('Saved. Thanks!'); },
+    var games = [];
+    ME.games.forEach(function (g, k) { if (g.avail !== ORIG.avail[k] && (g.avail === 'Y' || g.avail === 'N')) games.push({ g: k, label: g.label, avail: g.avail }); });
+    function list(key) { return ME[key].slice().sort().join('|') === ORIG[key] ? null : ME[key].map(function (s) { return names[s] || s; }); }
+    call('apiStaffSave', NAME, CODE, games, list('wont'), list('prefers'))
+      .then(function (me) { ME = me; SAVING = false; DIRTY = false; remember(); draw(); toast('Saved. Thanks!'); },
             function () { SAVING = false; draw(); });
   };
 })();
