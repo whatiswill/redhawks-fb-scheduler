@@ -19,3 +19,4 @@ node tests/newseason.test.js
 node tests/cells.test.js
 node tests/season.test.js
 node tests/roster.test.js
+node tests/team.test.js

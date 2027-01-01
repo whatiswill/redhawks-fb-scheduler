@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
-    --red: #b3112b; --red-dark: #7f1d1d; --ink: #1f2328; --muted: #5f6b76; --line: #e3e6ea;
+    --red: <?= team.color ?>; --red-dark: #7f1d1d; --ink: #1f2328; --muted: #5f6b76; --line: #e3e6ea;
     --bg: #f6f7f9; --card: #ffffff;
     --s-green: #cfe8c3; --s-green-ink: #27500f; --s-yellow: #fff1b8; --s-yellow-ink: #6b5200;
     --s-red: #f6c9c9; --s-red-ink: #8a1414; --s-blue: #cfe2f6; --s-blue-ink: #0f3d6b; --s-grey: #e5e7ea;
@@ -91,13 +91,13 @@
   .hide { display: none !important; }
 </style>
 </head>
-<body>
+<body data-team="<?= JSON.stringify(team) ?>">
 <div class="loading" id="loading"></div>
 <div class="toast" id="toast"></div>
 
 <? if (mode === 'admin') { ?>
 <header class="top">
-  <h1>RedHawks F&amp;B Scheduler</h1>
+  <h1><?= team.appName ?></h1>
   <nav id="nav" class="hide">
     <button data-v="game" class="on">Game day</button>
     <button data-v="season">Season</button>
@@ -174,7 +174,7 @@
 </main>
 
 <? } else { ?>
-<header class="top"><h1>RedHawks Food &amp; Beverage</h1></header>
+<header class="top"><h1><?= team.staffTitle ?></h1></header>
 <main style="max-width:560px">
   <div id="sLogin" class="card">
     <h2>Find your schedule</h2>
@@ -213,6 +213,10 @@
 <script>
 var MODE = <?= JSON.stringify(mode) ?>;
 var APP_URL = <?= JSON.stringify(appUrl || '') ?>;
+// Team name, manager name etc. from the sheet's Settings tab (read from the page, so no script escaping is involved).
+var TEAM = JSON.parse(document.body.getAttribute('data-team') || '{}');
+function atGame(label) { return ' at ' + (TEAM.team ? 'the ' + TEAM.team + ' game ' : 'the game on ') + label; }
+function signed() { return TEAM.manager ? ' - ' + TEAM.manager : ''; }
 
 function $(id) { return document.getElementById(id); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -369,7 +373,7 @@ if (MODE === 'admin') (function () {
 
   function msgFor(i, spot) {
     var g = D.games[G];
-    return 'Hi ' + firstName(D.staff[i].name) + ', can you work ' + spot + ' at the RedHawks game ' + g.label + '? Report at ' + g.report + '. Thanks! - Will';
+    return 'Hi ' + firstName(D.staff[i].name) + ', can you work ' + spot + atGame(g.label) + '? Report at ' + g.report + '. Thanks!' + signed();
   }
 
   function pickFor(spot, note) {
@@ -428,7 +432,7 @@ if (MODE === 'admin') (function () {
       box.className = '';
       box.innerHTML = '<h3 style="margin:12px 0 4px">Could move over</h3><div class="muted small">Already working this game. Moving them is your call; you then pick who covers their old spot.</div>' +
         moves.map(function (c) {
-          var sms = smsLink(c.phone, 'Hi ' + firstName(c.name) + ', could you work ' + spot + ' instead of ' + c.from + ' at the RedHawks game ' + D.games[G].label + '? - Will');
+          var sms = smsLink(c.phone, 'Hi ' + firstName(c.name) + ', could you work ' + spot + ' instead of ' + c.from + atGame(D.games[G].label) + '?' + signed());
           return '<div class="cand"><div class="who"><b>' + esc(c.name) + '</b> <span class="badge ' + (c.short ? 'b-bad">Move, leaves a gap' : 'b-move">Move') + '</span><div class="muted small">' + esc(c.why) + '</div></div>' +
             (sms ? '<a class="btn" href="' + sms + '">Text</a>' : '') +
             '<button class="btn primary" data-move="' + c.idx + '" data-from="' + esc(c.from) + '">Move here</button></div>';
@@ -619,9 +623,9 @@ if (MODE === 'staff') (function () {
       var asked = g.cell ? g.cell.a : g.shift.charAt(0) === '?';
       var where = (g.cell && g.cell.s) || (g.cell ? 'Spot to be set' : spotOf(g.shift));
       return '<div class="shift"><b>' + esc(when(g)) + '</b> &middot; ' + esc(where) + (g.cell && g.cell.n ? ' <span class="muted small">(' + esc(g.cell.n) + ')</span>' : '') +
-        (asked ? ' <span class="badge" style="background:var(--s-blue);color:var(--s-blue-ink)">Will asked you, please reply</span>' : '') +
+        (asked ? ' <span class="badge" style="background:var(--s-blue);color:var(--s-blue-ink)">' + esc(TEAM.manager ? TEAM.manager + ' asked you' : 'You were asked') + ', please reply</span>' : '') +
         '<div class="muted small">Report ' + esc(g.report) + ' · First pitch ' + esc(g.pitch) + ' · ' + esc(g.promo) + '</div></div>';
-    }).join('') : '<span class="muted small">No shifts yet. Will posts the schedule after everyone sends availability.</span>';
+    }).join('') : '<span class="muted small">No shifts yet. ' + esc(TEAM.manager || 'Your manager') + ' posts the schedule after everyone sends availability.</span>';
     // Three states: Y, N, and blank (never answered). Blank is not the same as "can't".
     $('sGames').innerHTML = ME.games.map(function (g, k) {
       var c = g.avail === 'Y' ? 'y' : (g.avail === 'N' ? 'n' : 'q');
