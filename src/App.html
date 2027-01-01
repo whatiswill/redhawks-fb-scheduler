@@ -778,6 +778,8 @@ if (MODE === 'admin') (function () {
 /* ====================== STAFF PHONE PAGE ====================== */
 if (MODE === 'staff') (function () {
   var ME = null, NAME = store('rh_name') || '', CODE = store('rh_code') || '', DIRTY = false, SAVING = false;
+  // Answers that mean "busy or unreachable, try again", not "wrong". Used for saving (see saveWithRetry) and signing in.
+  var RETRY_RE = /busy saving other changes|simultaneous invocations|too many times|service (error|unavailable|invoked)|timed? ?out|network|failed to fetch|server error|try again later/i;
   // Weak ballpark signal: if the name list doesn't arrive, say so plainly and keep trying by itself.
   var NAME_WAITS = [3, 5, 8, 12, 20, 30], namesTry = 0, namesTimer = null;
   function loadNames() {
@@ -795,6 +797,9 @@ if (MODE === 'staff') (function () {
   loadNames();
   window.addEventListener('online', function () { if ($('sName').disabled) { namesTry = 0; loadNames(); } });
   $('sGo').onclick = go;
+  // A shared phone remembers the last person. Picking another name empties the code box, so one
+  // person's last 4 digits are never shown to, or sent as, someone else's.
+  $('sName').onchange = function () { if ($('sName').value !== NAME) $('sCode').value = ''; };
   function go() {
     var n = $('sName').value, c = $('sCode').value.trim();
     if (!n) { $('sErr').textContent = 'Choose your name first.'; return; }
@@ -802,18 +807,19 @@ if (MODE === 'staff') (function () {
     $('sGo').disabled = true;
     call('apiStaffMe', n, c).then(function (me) {
       $('sGo').disabled = false; $('sErr').textContent = '';
-      NAME = n; CODE = c; store('rh_name', n); store('rh_code', c); ME = me; DIRTY = false; remember(); offerDraft();
+      NAME = n; CODE = c; store('rh_name', n); store('rh_code', c); ME = me; DIRTY = false; remember(); dropDrafts(draftKey()); offerDraft();
       $('toast').style.display = 'none';   // an earlier "wrong code" message shouldn't hang over the page
       $('sLogin').classList.add('hide'); $('sMain').classList.remove('hide'); draw();
     }, function (e) {
       $('sGo').disabled = false; $('toast').style.display = 'none';
       if (isNetErr(e)) { $('sErr').textContent = 'Can\'t reach the schedule right now. Check your signal, then tap Continue again.'; return; }   // keep the saved code: it wasn't wrong
+      if (RETRY_RE.test((e && e.message) || '')) { $('sErr').textContent = 'Lots of people are using the schedule right now. Wait a few seconds, then tap Continue again.'; return; }   // busy, not a wrong code
       $('sErr').textContent = e.message; store('rh_code', null);   // don't retry a wrong saved code on every visit
     });
   }
   $('sOut').onclick = function () {
     if (DIRTY && !confirm('You have changes that are not saved. Leave anyway?')) return;
-    DIRTY = false; store(draftKey(), null); store('rh_name', null); store('rh_code', null); location.reload();
+    DIRTY = false; dropDrafts(null); store('rh_name', null); store('rh_code', null); location.reload();
   };
   window.addEventListener('beforeunload', function (e) { if (DIRTY) { e.preventDefault(); e.returnValue = ''; } });
   // What the sheet held when the page loaded. Saving sends only what differs from it.
@@ -825,10 +831,17 @@ if (MODE === 'staff') (function () {
   // page opens they are offered back, but only for games that still show in the sheet what they showed
   // when the taps were made: nothing older ever goes over an answer saved since. Saving still needs the button.
   function draftKey() { return 'rh_draft:' + lc(NAME); }
+  // One phone keeps at most one person's unsaved taps: signing in removes anyone else's, "Not you?" removes all.
+  function dropDrafts(keep) {
+    try { for (var i = localStorage.length - 1; i >= 0; i--) { var k = localStorage.key(i); if (k && k.indexOf('rh_draft:') === 0 && k !== keep) localStorage.removeItem(k); } } catch (e) {}
+  }
+  // A doubleheader (or a makeup game on the same date) has two games with the same label, so a game is
+  // found by its label and which one of that label it is (1st, 2nd).
+  function gameKeys() { var seen = {}; return ME.games.map(function (g) { seen[g.label] = (seen[g.label] || 0) + 1; return g.label + '#' + seen[g.label]; }); }
   function keepDraft() {
     if (!ME || !ORIG) return;
-    var d = { at: Date.now(), games: [] };
-    ME.games.forEach(function (g, k) { if (g.avail !== ORIG.avail[k] && (g.avail === 'Y' || g.avail === 'N')) d.games.push({ label: g.label, avail: g.avail, from: ORIG.avail[k] || '' }); });
+    var d = { at: Date.now(), games: [] }, keys = gameKeys();
+    ME.games.forEach(function (g, k) { if (g.avail !== ORIG.avail[k] && (g.avail === 'Y' || g.avail === 'N')) d.games.push({ key: keys[k], label: g.label, avail: g.avail, from: ORIG.avail[k] || '' }); });
     ['wont', 'prefers'].forEach(function (key) { var now = ME[key].slice().sort().join('|'); if (now !== ORIG[key]) d[key] = { list: ME[key].slice(), from: ORIG[key] }; });
     store(draftKey(), d.games.length || d.wont || d.prefers ? JSON.stringify(d) : null);
   }
@@ -836,8 +849,8 @@ if (MODE === 'staff') (function () {
     var d = null; try { d = JSON.parse(store(draftKey()) || 'null'); } catch (e) {}
     var box = $('sDraft'); box.classList.add('hide');
     if (!d) return;
-    var byLabel = {}; ME.games.forEach(function (g, k) { byLabel[g.label] = k; });
-    var games = (d.games || []).filter(function (x) { var k = byLabel[x.label]; return k != null && (ORIG.avail[k] || '') === x.from && ORIG.avail[k] !== x.avail; });
+    var byKey = {}; gameKeys().forEach(function (key, k) { byKey[key] = k; });
+    var games = (d.games || []).filter(function (x) { var k = byKey[x.key]; return k != null && (ORIG.avail[k] || '') === x.from && ORIG.avail[k] !== x.avail; });
     var lists = ['wont', 'prefers'].filter(function (key) { return d[key] && d[key].from === ORIG[key] && d[key].list.slice().sort().join('|') !== ORIG[key]; });
     if (!games.length && !lists.length) { store(draftKey(), null); return; }
     var n = games.length, what = n ? n + ' game' + (n > 1 ? 's' : '') : 'your spot choices';
@@ -846,7 +859,7 @@ if (MODE === 'staff') (function () {
       ' can be put back.<div class="row" style="margin-top:8px"><button class="btn primary" id="sDraftUse">Put them back</button><button class="btn" id="sDraftNo">No thanks</button></div>';
     box.classList.remove('hide');
     $('sDraftUse').onclick = function () {
-      games.forEach(function (x) { ME.games[byLabel[x.label]].avail = x.avail; });
+      games.forEach(function (x) { ME.games[byKey[x.key]].avail = x.avail; });
       lists.forEach(function (key) { ME[key] = d[key].list.map(lc); });
       box.classList.add('hide'); changed(); toast('Put back. Tap Save to keep them.');
     };
@@ -919,7 +932,6 @@ if (MODE === 'staff') (function () {
   // "busy". The page then tries again by itself, with a growing, random wait so phones don't all come
   // back at the same moment, and keeps everything the person picked. A retry is safe: the server writes
   // each game only if it still shows what this page started from, so nothing saves twice or over a newer change.
-  var RETRY_RE = /busy saving other changes|simultaneous invocations|too many times|service (error|unavailable|invoked)|timed? ?out|network|failed to fetch|server error|try again later/i;
   var RETRY_WAITS = [2, 3, 5, 8, 12, 18, 25, 30, 30];   // seconds, before jitter: about 2 to 3 minutes in all
   var SAVED_AT = '';
   function saveOnce(args) {
