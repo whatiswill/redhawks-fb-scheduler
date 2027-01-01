@@ -40,6 +40,10 @@ Rows on Schedule, Availability and Staff line up by position. Add new people at 
 
 **Someone quits:** don't delete their row (every row below would slide onto someone else's schedule). Type `Yes` in column K ("Former staff") on the Staff tab, or tick **Former staff** when you edit them on the app's Staff screen. They are never auto-filled or offered as a replacement, drop off the staff page's name list and the availability form, and are hidden from the Season grid and the bench lists. Their past shifts stay. If they're still on an upcoming game, **Check for problems** says so.
 
+**A rainout made up as a doubleheader:** add the makeup game as a new row at the bottom of Games, even though it's out of date order (a row in the middle would slide every mark after it onto the wrong date). The app adds its column to Schedule and Availability and writes its date and times on top. Nobody has answered for it yet, so ask staff to mark it on the phone page, then auto-fill it. Clear the rained-out game's column with **Clear game** so nobody thinks it's still on.
+
+**Someone says they can't work a game they're already on:** changing it on the phone page doesn't take them off, and the page tells them to text you. On **Game day** their name turns red with "(said can't)", and on **Season** their cell gets a red outline, so you can drop them and find cover.
+
 **Typos on the Staff tab:** Home spot, Won't work and Prefers must be spelled like a name on the Spots tab, and Can work like a "Role needed" on the Spots tab. A typo there used to fail silently (the person was just never placed, or their no-go was ignored). **Check for problems** now lists each one at the top with the closest real name, for example `home spot "Leine Lodge" is not on the Spots tab... Did you mean "Leines"?`. Saving a person on the app's Staff screen shows the same warnings for that person.
 
 ## Setting up another team (no code changes)

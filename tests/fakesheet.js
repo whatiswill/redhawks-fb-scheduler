@@ -33,7 +33,10 @@ Sheet.prototype.getRange = function (r, c, nr, nc) {
     var m = r.match(/^([A-Z]):([A-Z])$/); var c1 = m[1].charCodeAt(0) - 64, c2 = m[2].charCodeAt(0) - 64;
     var rg = new Range(this, 1, c1, this.maxR, c2 - c1 + 1); rg.a1 = r; return rg;
   }
-  return new Range(this, r, c, nr || 1, nc || 1);
+  nr = nr || 1; nc = nc || 1;
+  // strict: like Sheets, refuse a range past the tab's last row or column (set sheet.strict = true)
+  if (this.strict && (r + nr - 1 > this.maxR || c + nc - 1 > this.maxC)) throw new Error('The coordinates of the range are outside the dimensions of the sheet (' + this.name + ').');
+  return new Range(this, r, c, nr, nc);
 };
 Sheet.prototype.getProtections = function () { return (this.protections || []).slice(); };
 Sheet.prototype.getDataRange = function () { return this.getRange(1, 1, Math.max(1, this.getLastRow()), Math.max(1, this.getLastColumn())); };

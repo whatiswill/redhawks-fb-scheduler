@@ -46,6 +46,7 @@
   .p-yellow { background: var(--s-yellow); color: var(--s-yellow-ink); }
   .p-open { background: #fff; color: var(--s-red-ink); border: 1.5px dashed #d77; font-weight: 600; }
   .p-grey { background: var(--s-grey); color: var(--muted); }
+  .p-warn { background: var(--s-red); color: var(--s-red-ink); border: 1.5px solid #d77; }
   .deck { display: flex; gap: 10px; align-items: center; padding: 6px 0; flex-wrap: wrap; }
   .deck b { width: 120px; }
   .grid-wrap { overflow: auto; max-height: 75vh; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
@@ -55,7 +56,7 @@
   table.grid td.who, table.grid th.who { position: sticky; left: 0; background: #fff; z-index: 1; text-align: left; min-width: 140px; }
   table.grid th.who { z-index: 3; }
   table.grid td.c { min-width: 62px; max-width: 62px; overflow: hidden; text-overflow: ellipsis; cursor: pointer; text-align: center; }
-  td.green { background: var(--s-green); } td.yellow { background: var(--s-yellow); } td.red { background: var(--s-red); }
+  td.green { background: var(--s-green); } td.warn { box-shadow: inset 0 0 0 2px #c33; } td.yellow { background: var(--s-yellow); } td.red { background: var(--s-red); }
   td.blue { background: var(--s-blue); } td.grey { background: var(--s-grey); }
   td.grp { background: #f0f1f3 !important; font-weight: 700; color: var(--muted); }
   .legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; margin-bottom: 10px; }
@@ -447,8 +448,9 @@ if (MODE === 'admin') (function () {
       return '<div class="card" style="margin:0"><h3>' + esc(a) + '</h3>' + areas[a].map(function (s) {
         var ppl = whoIn(s.name), html = '';
         ppl.forEach(function (i) {
-          var pc = cellOf(i, G), asked = pc.a;
-          html += '<button class="pill ' + (asked ? 'p-blue' : 'p-green') + '" data-i="' + i + '" title="' + esc(D.grid[i][G]) + '">' + esc(D.staff[i].name) + (asked ? ' (asked)' : '') + (pc.n ? ' *' : '') + '</button>';
+          var pc = cellOf(i, G), asked = pc.a, cant = D.avail[i][G] === 'N';   // changed to "can't" after being scheduled
+          html += '<button class="pill ' + (cant ? 'p-warn' : (asked ? 'p-blue' : 'p-green')) + '" data-i="' + i + '" title="' + esc(D.grid[i][G]) + (cant ? ' (says they can\'t work this game)' : '') + '">' +
+            esc(D.staff[i].name) + (asked ? ' (asked)' : '') + (cant ? ' (said can\'t)' : '') + (pc.n ? ' *' : '') + '</button>';
         });
         for (var k = ppl.length; k < s.need; k++) html += '<button class="pill p-open" data-open="' + esc(s.name) + '">Open</button>';
         return '<div class="spot"><div class="name">' + esc(s.name) + '</div><div class="seats">' + html + '</div></div>';
@@ -610,7 +612,7 @@ if (MODE === 'admin') (function () {
     var c = String(D.grid[i][g] || '').trim(), pc = cellOf(i, g);
     if (pc.a) return 'blue';
     if (pc.off) return 'grey';
-    if (c) return 'green';
+    if (c) return D.avail[i][g] === 'N' && pc.w ? 'green warn' : 'green';
     return D.avail[i][g] === 'N' ? 'red' : (D.avail[i][g] === 'Y' ? 'yellow' : '');
   }
   function renderSeason() {
@@ -736,7 +738,10 @@ if (MODE === 'staff') (function () {
     $('sGames').innerHTML = ME.games.map(function (g, k) {
       var c = g.avail === 'Y' ? 'y' : (g.avail === 'N' ? 'n' : 'q');
       var st = g.avail === 'Y' ? 'Can work' : (g.avail === 'N' ? 'Can\'t' : 'Not answered');
-      return '<button class="gchip ' + c + '" data-k="' + k + '"><span><b>' + esc(when(g)) + '</b> <span class="small">' + esc(g.pitch) + '</span><br><span class="small muted">' + esc(g.promo) + '</span></span><span class="st">' + st + '</span></button>';
+      var onIt = g.avail === 'N' && g.cell && g.cell.w;   // "can't" on a game they're scheduled for doesn't take them off it
+      return '<button class="gchip ' + c + '" data-k="' + k + '"><span><b>' + esc(when(g)) + '</b> <span class="small">' + esc(g.pitch) + '</span><br><span class="small muted">' + esc(g.promo) + '</span>' +
+        (onIt ? '<br><span class="small err">You are on the schedule for this game. This doesn\'t take you off it: text ' + esc(TEAM.manager || 'your manager') + '.</span>' : '') +
+        '</span><span class="st">' + st + '</span></button>';
     }).join('');
     $('sGames').querySelectorAll('.gchip').forEach(function (b) { b.onclick = function () { var g = ME.games[Number(b.dataset.k)]; g.avail = g.avail === 'Y' ? 'N' : 'Y'; changed(); }; });
     chips('sPref', 'prefers', '', 'wont'); chips('sWont', 'wont', 'no', 'prefers');
@@ -766,7 +771,11 @@ if (MODE === 'staff') (function () {
     ME.games.forEach(function (g, k) { if (g.avail !== ORIG.avail[k] && (g.avail === 'Y' || g.avail === 'N')) games.push({ g: k, label: g.label, avail: g.avail }); });
     function list(key) { return ME[key].slice().sort().join('|') === ORIG[key] ? null : ME[key].map(function (s) { return names[s] || s; }); }
     call('apiStaffSave', NAME, CODE, games, list('wont'), list('prefers'))
-      .then(function (me) { ME = me; SAVING = false; DIRTY = false; remember(); draw(); toast('Saved. Thanks!'); },
+      .then(function (me) {
+        ME = me; SAVING = false; DIRTY = false; remember(); draw();
+        var still = games.filter(function (c) { var g = ME.games[c.g]; return c.avail === 'N' && g && g.cell && g.cell.w; }).map(function (c) { return when(ME.games[c.g]); });
+        toast(still.length ? 'Saved. You are still on the schedule for ' + still.join(', ') + ': text ' + (TEAM.manager || 'your manager') + ' so someone can cover.' : 'Saved. Thanks!');
+      },
             function () { SAVING = false; draw(); });
   };
 })();
