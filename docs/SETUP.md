@@ -34,9 +34,43 @@ After changing the code later, use **Deploy > Manage deployments > Edit (pencil)
 
 Rows on Schedule, Availability and Staff line up by position. Add new people at the bottom of Staff, then run **RedHawks Scheduler > Add rows for new staff**.
 
+**Don't sort Staff or Games, or delete rows in the middle.** That would move everyone's marks onto the wrong person or date. Two guards:
+- **RedHawks Scheduler > Warn before anyone sorts or deletes rows** (run it once): Sheets then asks before anyone changes the name columns of Staff, Schedule and Availability or the date column of Games. It's a warning, not a lock. Adding someone at the bottom shows it once too: press OK.
+- The app remembers which name was on which row. If names or games turn up in different rows later, it stops saving (manager screens, staff page and menu), shows why, and Check for problems lists it first. Undo the sort (Edit > Undo, or File > Version history). If you really did line Schedule and Availability back up by hand, choose **Rows are lined up: clear the warning**.
+
 **Someone quits:** don't delete their row (every row below would slide onto someone else's schedule). Type `Yes` in column K ("Former staff") on the Staff tab, or tick **Former staff** when you edit them on the app's Staff screen. They are never auto-filled or offered as a replacement, drop off the staff page's name list and the availability form, and are hidden from the Season grid and the bench lists. Their past shifts stay. If they're still on an upcoming game, **Check for problems** says so.
 
 **Typos on the Staff tab:** Home spot, Won't work and Prefers must be spelled like a name on the Spots tab, and Can work like a "Role needed" on the Spots tab. A typo there used to fail silently (the person was just never placed, or their no-go was ignored). **Check for problems** now lists each one at the top with the closest real name, for example `home spot "Leine Lodge" is not on the Spots tab... Did you mean "Leines"?`. Saving a person on the app's Staff screen shows the same warnings for that person.
+
+## Setting up another team (no code changes)
+
+Nothing about the RedHawks is written into the code any more except as the fallback: names, color, who staff should ask, time zone and layout come from an optional **Settings** tab. The RedHawks sheet has no Settings tab, so it keeps the RedHawks values and looks and works exactly as before.
+
+For a new team, starting from a blank Google Sheet:
+
+1. Paste `Code.gs` and `App.html` into **Extensions > Apps Script** as in the one-time setup above (the file and the web app steps are the same). Reload the sheet; a **Scheduler** menu appears.
+2. Choose **Scheduler > Set up this sheet for a new team**. It adds four tabs with their headings: **Settings**, **Staff**, **Spots**, **Games**.
+3. Fill in **Settings**:
+
+| Setting | What it does | Blank means |
+|---|---|---|
+| Team name | Titles ("Lakeport Herons F&B Scheduler") and the ready-made texts ("at the Lakeport Herons game") | no team name in titles or texts |
+| App name | Title of the manager screens | team name + "F&B Scheduler" |
+| Staff page title | Title of the staff phone page and the availability form | team name + "Food & Beverage" |
+| Sheet menu name | This menu's name (reload the sheet after changing it) | team name + "Scheduler" |
+| Manager first name | "Ask Casey to add you", and signs the texts | "your manager", texts unsigned |
+| Main color | Top bar and main buttons, a hex code like `#12627a` | RedHawks red |
+| Time zone | Like `America/New_York`: call-out log times, "today" | the sheet's own time zone (File > Settings) |
+| Staff report (minutes before first pitch) | Fills in report times left blank on Games, like `120` | type report times on Games |
+| Party deck rows on Schedule | How many party deck rows Schedule has, 1 to 12. Set it before step 5: it decides which row the staff list starts on (3 rows = staff from row 11, 4 rows = from row 12) | 3 |
+
+4. Fill in **Spots** (one row per stand; type `Party deck` under When for decks), **Staff** (one row per person) and **Games** (Date like `Fri 5/7/2027`, First pitch, Staff report, Opponent / promotion).
+5. Run **Set up this sheet for a new team** again. It builds **Schedule** (dates across the top, one party deck row per deck, open spots, one row per person) and **Availability**. If Spots lists more party decks than the Settings row allows, it says so and builds nothing until you raise the number.
+6. Set an admin PIN, publish the web app and share the staff link, as above.
+
+The setup only ever adds tabs that are missing; it never changes a tab that's already there. Run on the RedHawks sheet, it adds only a Settings tab filled with the RedHawks values, which changes nothing.
+
+Still the same for every team: the column layout of each tab, the colors of the Schedule tab itself (set them with Format > Conditional formatting if you want them), and the built-in RedHawks shorthand for cells (`Leine Lodge`, `UND`...). Another team teaches the app its own short forms in column F ("Also called") on Spots.
 
 ## Starting a new season
 
