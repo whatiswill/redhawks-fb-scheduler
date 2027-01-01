@@ -26,3 +26,4 @@ node tests/crewsheet.test.js
 node tests/season2027.test.js
 node tests/former.test.js
 node tests/alignment.test.js
+node tests/busy.test.js

@@ -780,7 +780,7 @@ if (MODE === 'staff') (function () {
   // What the sheet held when the page loaded. Saving sends only what differs from it.
   var ORIG = null;
   function remember() { ORIG = { avail: ME.games.map(function (g) { return g.avail; }), wont: ME.wont.slice().sort().join('|'), prefers: ME.prefers.slice().sort().join('|') }; }
-  function changed() { DIRTY = true; draw(); }
+  function changed() { DIRTY = true; if (!SAVING) SAVE_NOTE = ''; draw(); }
   function when(g) { return (g.day ? g.day + ' ' : '') + g.label; }
   function draw() {
     $('sHello').textContent = 'Hi ' + firstName(ME.name);
@@ -805,7 +805,8 @@ if (MODE === 'staff') (function () {
     $('sGames').querySelectorAll('.gchip').forEach(function (b) { b.onclick = function () { var g = ME.games[Number(b.dataset.k)]; g.avail = g.avail === 'Y' ? 'N' : 'Y'; changed(); }; });
     chips('sPref', 'prefers', '', 'wont'); chips('sWont', 'wont', 'no', 'prefers');
     var open = ME.games.filter(function (g) { return g.avail !== 'Y' && g.avail !== 'N'; }).length;
-    $('sDirty').textContent = SAVING ? 'Saving...' : (DIRTY ? 'You have changes that are not saved yet.' : (open ? open + ' game' + (open > 1 ? 's' : '') + ' not answered yet.' : 'Everything is saved.'));
+    $('sDirty').textContent = SAVE_NOTE || (SAVING ? 'Saving...' : (DIRTY ? 'You have changes that are not saved yet.' :
+      (SAVED_AT ? 'Saved at ' + SAVED_AT + '. ' : '') + (open ? open + ' game' + (open > 1 ? 's' : '') + ' not answered yet.' : 'Everything is saved.')));
     $('sSave').disabled = SAVING;
   }
   // A spot can't be both "like to work" and "won't work": picking it in one list takes it out of the other.
@@ -822,20 +823,57 @@ if (MODE === 'staff') (function () {
   }
   $('sAll').onclick = function () { ME.games.forEach(function (g) { g.avail = 'Y'; }); changed(); };
   $('sNone').onclick = function () { ME.games.forEach(function (g) { g.avail = 'N'; }); changed(); };
+  // Saving. Right after the first invitation text, dozens of people save at once and the app can answer
+  // "busy". The page then tries again by itself, with a growing, random wait so phones don't all come
+  // back at the same moment, and keeps everything the person picked. A retry is safe: the server writes
+  // each game only if it still shows what this page started from, so nothing saves twice or over a newer change.
+  var RETRY_RE = /busy saving other changes|simultaneous invocations|too many times|service (error|unavailable|invoked)|timed? ?out|network|failed to fetch|server error|try again later/i;
+  var RETRY_WAITS = [2, 3, 5, 8, 12, 18, 25, 30, 30];   // seconds, before jitter: about 2 to 3 minutes in all
+  var SAVED_AT = '';
+  function saveOnce(args) {
+    return new Promise(function (res, rej) { var r = google.script.run.withSuccessHandler(res).withFailureHandler(rej); r.apiStaffSave.apply(r, args); });
+  }
+  function saveWithRetry(args, attempt) {
+    return saveOnce(args).catch(function (e) {
+      var msg = (e && e.message) || String(e);
+      if (!RETRY_RE.test(msg) || attempt >= RETRY_WAITS.length) throw e;
+      var wait = RETRY_WAITS[attempt] * (0.6 + Math.random() * 0.8) * 1000;
+      SAVE_NOTE = 'Lots of people are saving right now. Trying again by itself in a few seconds. Your answers are kept: leave this page open.';
+      draw();
+      return new Promise(function (r) { setTimeout(r, wait); }).then(function () { return saveWithRetry(args, attempt + 1); });
+    });
+  }
+  var SAVE_NOTE = '';
   $('sSave').onclick = function () {
     if (SAVING) return;
     var names = {}; ME.spots.forEach(function (s) { names[lc(s)] = s; });
-    SAVING = true; draw();
     var games = [];
-    ME.games.forEach(function (g, k) { if (g.avail !== ORIG.avail[k] && (g.avail === 'Y' || g.avail === 'N')) games.push({ g: k, label: g.label, avail: g.avail }); });
+    ME.games.forEach(function (g, k) { if (g.avail !== ORIG.avail[k] && (g.avail === 'Y' || g.avail === 'N')) games.push({ g: k, label: g.label, avail: g.avail, from: ORIG.avail[k] || '' }); });
     function list(key) { return ME[key].slice().sort().join('|') === ORIG[key] ? null : ME[key].map(function (s) { return names[s] || s; }); }
-    call('apiStaffSave', NAME, CODE, games, list('wont'), list('prefers'))
-      .then(function (me) {
-        ME = me; SAVING = false; DIRTY = false; remember(); draw();
-        var still = games.filter(function (c) { var g = ME.games[c.g]; return c.avail === 'N' && g && g.cell && g.cell.w; }).map(function (c) { return when(ME.games[c.g]); });
-        toast(still.length ? 'Saved. You are still on the schedule for ' + still.join(', ') + ': text ' + (TEAM.manager || 'your manager') + ' so someone can cover.' : 'Saved. Thanks!');
-      },
-            function () { SAVING = false; draw(); });
+    // What this save sends. Anything tapped while it is on its way is kept and saved next time.
+    var sent = { avail: ME.games.map(function (g) { return g.avail; }), wont: ME.wont.slice().sort().join('|'), prefers: ME.prefers.slice().sort().join('|') };
+    SAVING = true; SAVE_NOTE = ''; draw();
+    $('loading').style.display = 'block';
+    saveWithRetry([NAME, CODE, games, list('wont'), list('prefers')], 0).then(function (me) {
+      $('loading').style.display = 'none';
+      var mine = ME;
+      ME = me; remember();                               // ORIG = what the sheet holds now
+      var later = false;                                 // put back taps made while saving, as unsaved changes
+      mine.games.forEach(function (g, k) { if (g.avail !== sent.avail[k] && ME.games[k] && ME.games[k].label === g.label) { ME.games[k].avail = g.avail; later = true; } });
+      ['wont', 'prefers'].forEach(function (key) { if (mine[key].slice().sort().join('|') !== sent[key]) { ME[key] = mine[key].slice(); later = true; } });
+      SAVING = false; DIRTY = later; SAVE_NOTE = '';
+      SAVED_AT = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      draw();
+      var still = games.filter(function (c) { var g = ME.games[c.g]; return c.avail === 'N' && g && g.cell && g.cell.w; }).map(function (c) { return when(ME.games[c.g]); });
+      var kept = me.kept && me.kept.length ? ' ' + me.kept.join(', ') + (me.kept.length > 1 ? ' were' : ' was') + ' changed by ' + (TEAM.manager || 'your manager') + ' since you opened this page, so ' + (me.kept.length > 1 ? 'they were' : 'it was') + ' left as shown.' : '';
+      toast((still.length ? 'Saved. You are still on the schedule for ' + still.join(', ') + ': text ' + (TEAM.manager || 'your manager') + ' so someone can cover.' : 'Saved. Thanks!') + kept);
+    }, function (e) {
+      $('loading').style.display = 'none';
+      SAVING = false;
+      SAVE_NOTE = 'Not saved yet: ' + ((e && e.message) || 'the app could not be reached') + ' Your answers are still here. Tap Save to try again.';
+      draw();
+      toast('Not saved yet. Your answers are still here.');
+    });
   };
 })();
 </script>

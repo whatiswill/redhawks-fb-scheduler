@@ -1412,10 +1412,10 @@ function checkPin_(pin) {
 // One save at a time, from the web app, the staff page and the sheet menu alike. Calling withLock_
 // again inside it just runs (Apps Script's lock isn't re-entrant, so that would wait on itself).
 var LOCK_DEPTH_ = 0;
-function withLock_(fn) {
+function withLock_(fn, waitMs) {
   if (LOCK_DEPTH_) return fn();
   var lock = LockService.getScriptLock();
-  try { lock.waitLock(30000); } catch (e) {
+  try { lock.waitLock(waitMs || 30000); } catch (e) {
     throw new Error('The scheduler is busy saving other changes. Nothing was saved: wait a few seconds and try again.');
   }
   LOCK_DEPTH_++;
@@ -1834,24 +1834,54 @@ function apiStaffMe(name, code) {
  *  list) that Will changed while their page was open.
  *  changes: [{ g: game index, label: game label as the page showed it, avail: 'Y' | 'N' }]
  *  wont / prefers: the new list, or null when the person didn't touch it. */
+/**
+ * Saves a staff member's changes from their phone. After the first invitation text, dozens of people
+ * save within a minute or two, and saves wait for each other. So everything that reads the whole sheet
+ * (who they are, which games, which spots) happens BEFORE taking the lock, and the locked part only
+ * touches their two rows: one read and one write on Availability, one read and one write on Staff.
+ *
+ * Safe to send twice (the phone retries when the app is busy, and a reply can get lost on the way):
+ * each change carries `from`, what the page showed when it was opened. A game whose cell has since been
+ * changed to something else (Will marked them N, say) is left as it is and listed in `kept`, so a late
+ * or repeated save can't put back an older answer. Sending the same change again writes the same value.
+ */
+var STAFF_LOCK_WAIT_MS = 10000;   // shorter than the manager's wait: the phone retries on its own, spread out
+
 function apiStaffSave(name, code, changes, wont, prefers) {
-  // Many staff save in the same few minutes after a text goes out, and saves wait for each other, so
-  // the locked part is kept short: one read and one write for the games, however many changed.
+  var m = loadForStaff_(); var i = findStaff_(m, name, code);
+  var cells = staffChanges_(m, changes);
+  var lists = {};
+  if (wont != null) lists[0] = knownSpots_(m, wont).join(', ');
+  if (prefers != null) lists[1] = knownSpots_(m, prefers).join(', ');
+  var who = m.staff[i].name, kept = [];
+  function sameRow(shownName) {
+    var v = String(shownName == null ? '' : shownName).trim();
+    if (v && v.toLowerCase() !== who.toLowerCase()) throw new Error('The schedule is being updated right now. Try again in a little while, or text ' + managerWord_() + '.');
+  }
   withLock_(function () {
-    var m = loadForStaff_(); var i = findStaff_(m, name, code);
-    var cells = staffChanges_(m, changes);
+    var ss = ss_();
     if (cells.length) {
-      var lo = Math.min.apply(null, cells.map(function (c) { return c.g; }));
       var hi = Math.max.apply(null, cells.map(function (c) { return c.g; }));
-      var patch = {}; cells.forEach(function (c) { patch[c.g - lo] = c.avail; });
-      patchRow_(ss_().getSheetByName('Availability').getRange(CFG.AVAIL_FIRST_ROW + i, CFG.FIRST_GAME_COL + lo, 1, hi - lo + 1), patch);
+      var row = ss.getSheetByName('Availability').getRange(CFG.AVAIL_FIRST_ROW + i, 1, 1, CFG.FIRST_GAME_COL + hi);
+      var shown = row.getDisplayValues()[0];
+      sameRow(shown[0]);                                   // column A follows Staff: still this person's row
+      var lo = Math.min.apply(null, cells.map(function (c) { return c.g; })), patch = {};
+      cells.forEach(function (c) {
+        var now = yn_(shown[CFG.FIRST_GAME_COL - 1 + c.g]);
+        if (c.from != null && now !== c.from && now !== c.avail) { kept.push(m.labels[c.g]); return; }
+        if (now !== c.avail) patch[c.g - lo] = c.avail;
+      });
+      // only the game cells: names in columns A-C are never rewritten
+      if (Object.keys(patch).length) patchRow_(ss.getSheetByName('Availability').getRange(CFG.AVAIL_FIRST_ROW + i, CFG.FIRST_GAME_COL + lo, 1, hi - lo + 1), patch);
     }
-    var lists = {};
-    if (wont != null) lists[0] = knownSpots_(m, wont).join(', ');
-    if (prefers != null) lists[1] = knownSpots_(m, prefers).join(', ');
-    patchRow_(ss_().getSheetByName('Staff').getRange(i + 2, 6, 1, 2), lists);
-  });
-  return apiStaffMe(name, code);
+    if (Object.keys(lists).length) {
+      sameRow(ss.getSheetByName('Staff').getRange(i + 2, 1).getDisplayValues()[0][0]);
+      patchRow_(ss.getSheetByName('Staff').getRange(i + 2, 6, 1, 2), lists);
+    }
+  }, STAFF_LOCK_WAIT_MS);
+  var me = apiStaffMe(name, code);
+  me.kept = kept;
+  return me;
 }
 
 /** Checks the games a phone sent. Each must still be the same game (by label) at the same position,
@@ -1864,7 +1894,8 @@ function staffChanges_(m, changes) {
     if (!(g >= 0 && g < m.nGames && g === Math.floor(g)) || m.labels[g] !== String(c.label))
       throw new Error('The game list changed since you opened this page. Reload it, then make your changes again.');
     if (c.avail !== 'Y' && c.avail !== 'N') throw new Error('Pick Can work or Can\'t for each game you change.');
-    return { g: g, avail: c.avail };
+    // from: what the page showed for this game ('Y', 'N' or '' for not answered). Older pages don't send it.
+    return { g: g, avail: c.avail, from: c.from === undefined || c.from === null ? null : yn_(c.from) };
   });
 }
 
