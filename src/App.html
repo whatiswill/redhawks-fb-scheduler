@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html>
+<html data-mode="<?= mode ?>" data-app-url="<?= encodeURIComponent(appUrl || '') ?>" data-team="<?= encodeURIComponent(JSON.stringify(team)) ?>">
 <head>
 <base target="_top">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
-    --red: <?= team.color ?>; --red-dark: #7f1d1d; --ink: #1f2328; --muted: #5f6b76; --line: #e3e6ea;
+    --red: #b3112b; --red-dark: #7f1d1d; --ink: #1f2328; --muted: #5f6b76; --line: #e3e6ea;
     --bg: #f6f7f9; --card: #ffffff;
     --s-green: #cfe8c3; --s-green-ink: #27500f; --s-yellow: #fff1b8; --s-yellow-ink: #6b5200;
     --s-red: #f6c9c9; --s-red-ink: #8a1414; --s-blue: #cfe2f6; --s-blue-ink: #0f3d6b; --s-grey: #e5e7ea;
@@ -90,8 +90,13 @@
   .err { color: var(--s-red-ink); margin-top: 8px; }
   .hide { display: none !important; }
 </style>
+<script>
+  // The team's main color from the Settings tab (a checked hex code), set before anything is drawn.
+  (function () { try { var t = JSON.parse(decodeURIComponent(document.documentElement.getAttribute('data-team') || ''));
+    if (/^#[0-9a-f]{3,6}$/i.test(t.color)) document.documentElement.style.setProperty('--red', t.color); } catch (e) {} })();
+</script>
 </head>
-<body data-team="<?= JSON.stringify(team) ?>">
+<body>
 <div class="loading" id="loading"></div>
 <div class="toast" id="toast"></div>
 
@@ -211,10 +216,14 @@
 <div class="modal-bg" id="modalBg"><div class="modal" id="modal"></div></div>
 
 <script>
-var MODE = <?= JSON.stringify(mode) ?>;
-var APP_URL = <?= JSON.stringify(appUrl || '') ?>;
-// Team name, manager name etc. from the sheet's Settings tab (read from the page, so no script escaping is involved).
-var TEAM = JSON.parse(document.body.getAttribute('data-team') || '{}');
+// Values from the server are read from <html> attributes, not printed into this script. Google says a
+// printing scriptlet is escaped for the place it lands, but doesn't say what that does to a value inside
+// a script; in an attribute it is plain HTML escaping. URL-encoded values contain nothing that escaping
+// changes, so this reads the same whether or not the server escapes them.
+function fromServer(name) { return decodeURIComponent(document.documentElement.getAttribute('data-' + name) || ''); }
+var MODE = fromServer('mode') === 'staff' ? 'staff' : 'admin';
+var APP_URL = fromServer('app-url');
+var TEAM = JSON.parse(fromServer('team') || '{}');   // team name, manager name etc. from the Settings tab
 function atGame(label) { return ' at ' + (TEAM.team ? 'the ' + TEAM.team + ' game ' : 'the game on ') + label; }
 function signed() { return TEAM.manager ? ' - ' + TEAM.manager : ''; }
 

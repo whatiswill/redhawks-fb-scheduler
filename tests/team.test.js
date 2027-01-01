@@ -62,9 +62,9 @@ function load() {
 }
 
 /* ---------- render App.html the way HtmlService does (enough for these pages) ---------- */
-function render(vars) {
+function render(vars, noEscape) {
   var js = 'var __o = "";', re = /<\?(!?=)?([\s\S]*?)\?>/g, last = 0, m;
-  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+  function esc(s) { if (noEscape) return String(s); return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
   while ((m = re.exec(html))) {
     js += '__o += ' + JSON.stringify(html.slice(last, m.index)) + ';';
     js += m[1] === '=' ? '__o += __esc(' + m[2] + ');' : m[1] === '!=' ? '__o += (' + m[2] + ');' : m[2];
@@ -74,6 +74,32 @@ function render(vars) {
   var names = Object.keys(vars);
   return Function.apply(null, names.concat(['__esc', js])).apply(null, names.map(function (k) { return vars[k]; }).concat([esc]));
 }
+
+/** What the page's scripts read from the <html> attributes, decoded the way a browser does. */
+function pageData(page) {
+  var tag = page.match(/<html([^>]*)>/)[1], out = {};
+  tag.replace(/data-([\w-]+)="([^"]*)"/g, function (_, k, v) {
+    v = v.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    out[k] = decodeURIComponent(v);
+  });
+  out.team = JSON.parse(out.team || '{}');
+  return out;
+}
+
+// No value from the server is printed inside a <script> or <style> block: Google doesn't say what its
+// escaping does there. Values go in <html> attributes, URL-encoded, so escaped or not they read the same.
+(html.match(/<(script|style)[^>]*>[\s\S]*?<\/\1>/g) || []).forEach(function (b) {
+  check(!/<\?!?=/.test(b), 'a printing scriptlet is inside a script or style block: ' + (b.match(/<\?!?=[^?]*\?>/) || [''])[0]);
+});
+(function () {
+  var team = { team: "O'Brien \"Bay\" <Sox> & Co", appName: 'A & B', staffTitle: 'S', menuName: 'M', manager: "D'Arcy", color: '#123456' };
+  ['admin', 'staff'].forEach(function (mode) {
+    var vars = { mode: mode, appUrl: 'https://script.google.com/macros/s/x/exec?a=1&b=2', team: team };
+    var a = pageData(render(vars)), b = pageData(render(vars, true));
+    check(JSON.stringify(a) === JSON.stringify(b), mode + ' page reads different values with and without escaping');
+    check(a.mode === mode && a['app-url'] === vars.appUrl && JSON.stringify(a.team) === JSON.stringify(team), mode + ' page values did not survive the trip');
+  });
+})();
 
 /* ======================= 1. RedHawks sheet, no Settings tab ======================= */
 function redhawksSheet() {
@@ -100,7 +126,7 @@ check(B.managerWord_() === 'Will', 'RedHawks staff messages should still say Wil
 var m = B.load_();
 check(m.staff.length === 2 && m.decks.picnic && m.gameRows[0][2] === '5:02 PM', 'RedHawks sheet did not load as before');
 var page = render({ mode: 'admin', appUrl: '', team: B.teamPublic_(rh) });
-check(page.indexOf('<h1>RedHawks F&amp;B Scheduler</h1>') > 0 && page.indexOf('--red: #b3112b;') > 0, 'RedHawks manager page lost its title or color');
+check(page.indexOf('<h1>RedHawks F&amp;B Scheduler</h1>') > 0 && page.indexOf('--red: #b3112b;') > 0 && pageData(page).team.color === '#b3112b', 'RedHawks manager page lost its title or color');
 check(render({ mode: 'staff', appUrl: '', team: B.teamPublic_(rh) }).indexOf('<h1>RedHawks Food &amp; Beverage</h1>') > 0, 'RedHawks staff page lost its title');
 
 // Setup on the RedHawks sheet: only a Settings tab (holding today's values) is added; nothing else changes.
@@ -186,7 +212,7 @@ check(![0, 1, 2, 3, 4].some(function (i) { return sched.raw(12 + i, 4) === 'Boar
 
 // Pages and messages say the Herons, never the RedHawks or Will.
 var hp = render({ mode: 'admin', appUrl: '', team: H.teamPublic_(herons) }), hs = render({ mode: 'staff', appUrl: '', team: H.teamPublic_(herons) });
-check(hp.indexOf('<h1>Lakeport Herons F&amp;B Scheduler</h1>') > 0 && hp.indexOf('--red: #12627a;') > 0, 'Herons manager page title/color');
+check(hp.indexOf('<h1>Lakeport Herons F&amp;B Scheduler</h1>') > 0 && pageData(hp).team.color === '#12627a', 'Herons manager page title/color');
 check(hs.indexOf('<h1>Lakeport Herons Food &amp; Beverage</h1>') > 0, 'Herons staff page title');
 var visible = (hp + hs).replace(/<script>[\s\S]*?<\/script>/g, '');
 check(!/RedHawks|\bWill\b/.test(visible), 'a Herons page still shows RedHawks or Will');
