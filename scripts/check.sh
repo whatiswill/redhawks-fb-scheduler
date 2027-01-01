@@ -20,4 +20,5 @@ node tests/cells.test.js
 node tests/season.test.js
 node tests/roster.test.js
 node tests/safety.test.js
+node tests/rows.test.js
 node tests/team.test.js
