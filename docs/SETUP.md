@@ -17,7 +17,7 @@ Sheet: https://docs.google.com/spreadsheets/d/1g__pB_WyjE1m87DZCNbBPAfpec0wlyEHb
 5. Copy the **Web app URL**. That link is the app.
    - Manager screens: the link as is.
    - Staff phone page: the same link with `?page=staff` on the end. The Staff screen in the app shows it with a Copy button.
-6. Back in the sheet, reload the page. A **RedHawks Scheduler** menu appears. Choose **Set admin PIN for the web app** and pick a PIN. Until you do, the manager screens stay closed (there is no default PIN). Staff pages work either way.
+6. Back in the sheet, reload the page. A **RedHawks Scheduler** menu appears. Choose **Set admin PIN for the web app** and pick a PIN. Until you do, the manager screens stay closed (there is no default PIN). Staff pages work either way. After 10 wrong PINs in a row the manager screens close for 15 minutes, even for the right PIN; running **Set admin PIN** again opens them at once.
 
 After changing the code later, use **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy** so the same link picks up the change.
 

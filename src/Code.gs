@@ -598,7 +598,8 @@ function load_() {
   var avail = ss.getSheetByName('Availability');
   var n = staff.length;
   var grid = n && nGames ? sched.getRange(CFG.SCHED_FIRST_STAFF_ROW, CFG.FIRST_GAME_COL, n, nGames).getDisplayValues() : [];
-  var av = n && nGames ? avail.getRange(CFG.AVAIL_FIRST_ROW, CFG.FIRST_GAME_COL, n, nGames).getDisplayValues() : [];
+  var av = n && nGames ? avail.getRange(CFG.AVAIL_FIRST_ROW, CFG.FIRST_GAME_COL, n, nGames).getDisplayValues()
+    .map(function (row) { return row.map(yn_); }) : [];
   var deckRows = sched.getRange(CFG.SCHED_DECK_ROWS[0], 3, CFG.SCHED_DECK_ROWS.length, nGames + 1).getDisplayValues();
   var decks = {};
   deckRows.forEach(function (r) { if (String(r[0]).trim()) decks[String(r[0]).trim().toLowerCase()] = r.slice(1); });
@@ -609,7 +610,14 @@ function load_() {
     now = new Date(Number(ymd[0]), Number(ymd[1]) - 1, Number(ymd[2]));
   }
   return { staff: staff, spots: spots, grid: grid, avail: av, decks: decks, labels: labels, nGames: nGames, gameRows: gameRows,
+    grid0: grid.map(function (row) { return row.slice(); }),     // the grid as read, so a save writes only what this action changed
     today: new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() };
+}
+
+/** Availability as typed: "y", "Yes", " Y " all mean Y; "n", "No" mean N. Anything else is kept as is. */
+function yn_(v) {
+  var s = String(v == null ? '' : v).trim().toUpperCase();
+  return s === 'Y' || s === 'YES' ? 'Y' : (s === 'N' || s === 'NO' ? 'N' : s);
 }
 
 function lastRowIn_(sh, col) {
@@ -618,27 +626,39 @@ function lastRowIn_(sh, col) {
   return 0;
 }
 
+/**
+ * Writes the schedule cells this action changed, for the games in gs, plus their open-spots cells.
+ * Only cells that differ from what load_ read are written, and a cell someone else changed in the
+ * meantime (Will typing in the sheet, the web app) is left as they set it, not put back. Other cells,
+ * including any formula, are written back exactly as they are now.
+ * Returns { changed, skipped }.
+ */
 function saveGames_(model, gs) {
+  var res = { changed: 0, skipped: 0 };
+  if (!model.grid.length || !gs.length) return res;
   var sched = ss_().getSheetByName('Schedule');
-  if (!model.grid.length || !gs.length) return;
-  if (gs.length > 3) {
-    // many games: one write for the whole grid and one for the open-spots row
-    sched.getRange(CFG.SCHED_FIRST_STAFF_ROW, CFG.FIRST_GAME_COL, model.grid.length, model.nGames).setValues(model.grid);
-    var row = [];
-    for (var g = 0; g < model.nGames; g++) {
-      var o = openSpots_(model, g);
-      row.push(o.length ? o.length + ' open: ' + o.join(', ') : 'All filled');
-    }
-    sched.getRange(CFG.SCHED_OPEN_ROW, CFG.FIRST_GAME_COL, 1, model.nGames).setValues([row]);
-    return;
-  }
-  gs.forEach(function (g) {
-    var col = model.grid.map(function (r) { return [r[g]]; });
-    sched.getRange(CFG.SCHED_FIRST_STAFF_ROW, CFG.FIRST_GAME_COL + g, col.length, 1).setValues(col);
-    var open = openSpots_(model, g);
-    sched.getRange(CFG.SCHED_OPEN_ROW, CFG.FIRST_GAME_COL + g)
-      .setValue(open.length ? open.length + ' open: ' + open.join(', ') : 'All filled');
+  var lo = Math.min.apply(null, gs), hi = Math.max.apply(null, gs), n = model.grid.length;
+  var rng = sched.getRange(CFG.SCHED_FIRST_STAFF_ROW, CFG.FIRST_GAME_COL + lo, n, hi - lo + 1);
+  var shown = rng.getDisplayValues(), vals = rng.getValues(), f = rng.getFormulas();
+  var base = model.grid0 || shown;
+  var out = vals.map(function (row, i) {
+    return row.map(function (v, k) {
+      var g = lo + k, mine = model.grid[i][g], was = base === shown ? shown[i][k] : base[i][g];
+      if (mine === was) return f[i][k] || v;                       // this action didn't touch it
+      if (shown[i][k] !== was) { res.skipped++; model.grid[i][g] = shown[i][k]; return f[i][k] || v; }  // changed meanwhile: theirs stays
+      res.changed++; return mine;
+    });
   });
+  if (res.changed) rng.setValues(out);
+  if (model.grid0) gs.forEach(function (g) { model.grid.forEach(function (row, i) { model.grid0[i][g] = row[g]; }); });
+  if (gs.length > 3) {
+    var row = [];
+    for (var g = lo; g <= hi; g++) { var o = openSpots_(model, g); row.push(o.length ? o.length + ' open: ' + o.join(', ') : 'All filled'); }
+    sched.getRange(CFG.SCHED_OPEN_ROW, CFG.FIRST_GAME_COL + lo, 1, row.length).setValues([row]);
+  } else {
+    gs.forEach(function (g) { writeOpen_(model, g); });
+  }
+  return res;
 }
 
 function selectedGames_(model) {
@@ -656,13 +676,13 @@ function selectedGames_(model) {
 
 /* ---------- menu actions ---------- */
 
-function menuAutoFillSelected() { runSafely_(function () {
+function menuAutoFillSelected() { runSafely_(function () { withLock_(function () {
   var m = load_(); var gs = selectedGames_(m); autoFill_(m, gs);
-}); }
+}); }); }
 
-function menuAutoFillAll() { runSafely_(function () {
+function menuAutoFillAll() { runSafely_(function () { withLock_(function () {
   var m = load_(); var gs = []; for (var g = 0; g < m.nGames; g++) gs.push(g); autoFill_(m, gs);
-}); }
+}); }); }
 
 function autoFill_(m, gs) {
   var counts = seasonCounts_(m), placed = 0, openGames = 0;
@@ -671,8 +691,10 @@ function autoFill_(m, gs) {
     placed += res.placed.length;
     if (res.open.length) openGames++;
   });
-  saveGames_(m, gs);
+  var saved = saveGames_(m, gs);
+  placed -= saved.skipped;
   ss_().toast(placed + ' shifts placed across ' + gs.length + ' game(s). ' +
+    (saved.skipped ? saved.skipped + ' cell(s) were changed by someone else while this ran and were left as they set them. ' : '') +
     (openGames ? openGames + ' game(s) still have open spots (see row ' + CFG.SCHED_OPEN_ROW + ').' : 'Every spot is filled.'), 'Auto-fill', 8);
 }
 
@@ -680,8 +702,10 @@ function menuClearSelected() { runSafely_(function () {
   var m = load_(); var gs = selectedGames_(m);
   var ui = SpreadsheetApp.getUi();
   if (ui.alert('Clear ' + gs.length + ' game(s)?', 'This empties every staff cell in the selected game column(s). Party deck rows stay.', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
-  gs.forEach(function (g) { m.grid.forEach(function (row) { row[g] = ''; }); });
-  saveGames_(m, gs);
+  withLock_(function () {
+    gs.forEach(function (g) { m.grid.forEach(function (row) { row[g] = ''; }); });
+    saveGames_(m, gs);
+  });
 }); }
 
 function menuFindReplacement() { runSafely_(function () {
@@ -707,9 +731,16 @@ function menuFindReplacement() { runSafely_(function () {
   var hadIt = cellAt_(m, i, g).s.toLowerCase() === sp.name.toLowerCase();
   if (hadIt) { m.grid[i][g] = 'Called out'; m.avail[i][g] = 'N'; }
   var c = candidates_(m, g, sp).slice(0, 9);
+  function recordDrop() {
+    ss_().getSheetByName('Availability').getRange(CFG.AVAIL_FIRST_ROW + i, CFG.FIRST_GAME_COL + g).setValue('N');
+    logCallout_(m, i, g, sp.name, 'Called out', 'Sheet menu');
+  }
   if (!c.length) {
     var mv = moveCandidates_(m, g, sp).slice(0, 6);
+    // They still dropped: keep the record, as the web app does, before showing what could be done.
+    if (hadIt) withLock_(function () { recordDrop(); saveGames_(m, [g]); });
     ui.alert('Nobody is free for ' + sp.name + ' on ' + m.labels[g] + '.',
+      (hadIt ? dropped.name + '\'s cell now says "Called out" (type Sick or No-show over it if that fits better).\n\n' : '') +
       'Everyone who can work it is either unavailable, already placed, or has it as a no-go spot.' +
       (mv.length ? '\n\nYou could move someone who is already working (your call):\n' + mv.map(function (x, k) {
         return (k + 1) + '. Move ' + x.name + ' (' + x.why + ')';
@@ -728,28 +759,27 @@ function menuFindReplacement() { runSafely_(function () {
   var pick = c[parseInt(r.getResponseText(), 10) - 1];
   if (!pick) throw new Error('That number is not on the list.');
   m.grid[pick.idx][g] = CFG.ASKED_PREFIX + sp.name;
-  if (hadIt) {
-    ss_().getSheetByName('Availability').getRange(CFG.AVAIL_FIRST_ROW + i, CFG.FIRST_GAME_COL + g).setValue('N');
-    logCallout_(m, i, g, sp.name, 'Called out', 'Sheet menu');
-  }
-  saveGames_(m, [g]);
+  var saved = withLock_(function () { if (hadIt) recordDrop(); return saveGames_(m, [g]); });
+  if (saved.skipped) throw new Error('Someone changed this game while the list was open, so ' + pick.name + ' may not have been asked. Check the column and run Find replacement again.');
   ss_().toast(pick.name + ' asked to cover ' + sp.name + '. Use "Mark selected as confirmed" once they say yes.', 'Replacement', 8);
 }); }
 
-function menuConfirmSelected() { runSafely_(function () {
+function menuConfirmSelected() { runSafely_(function () { withLock_(function () {
   var sh = ss_().getActiveSheet();
   if (sh.getName() !== 'Schedule') throw new Error('Select the blue cell(s) on the Schedule tab.');
   var r = sh.getActiveRange();
-  var v = r.getValues(), n = 0;
-  v = v.map(function (row) { return row.map(function (x) {
+  var v = r.getValues(), f = r.getFormulas(), n = 0;
+  // A whole-row selection takes in columns A-C, whose formulas follow the Staff tab: keep them as formulas.
+  v = v.map(function (row, a) { return row.map(function (x, b) {
+    if (f[a][b]) return f[a][b];
     var s = String(x);
     if (s.indexOf(CFG.ASKED_PREFIX.trim()) === 0) { n++; return spotOf_(s); }
     if (/\?$/.test(s.trim()) && s.trim().length > 1) { n++; return s.trim().replace(/\?+$/, '').trim(); }
     return x;
   }); });
-  r.setValues(v);
+  if (n) r.setValues(v);
   ss_().toast(n + ' shift(s) confirmed.', 'Confirmed', 5);
-}); }
+}); }); }
 
 function menuCheckProblems() { runSafely_(function () {
   var m = load_();
@@ -982,9 +1012,21 @@ function menuNewSeason() { runSafely_(function () {
     ui.ButtonSet.OK);
 }); }
 
+/** The New games tab as it is shown. Sheets turns a pasted "7:02 PM" into a time, and getValues() would
+ *  hand that back as a Date on 12/30/1899, which then shows up on Games and the Schedule headers as
+ *  "12/30/1899 19:02:00". A date cell whose display isn't M/D/YYYY is written out as M/D/YYYY. */
 function newGamesRows_(sh) {
   var last = lastRowIn_(sh, 1);
-  return last ? sh.getRange(1, 1, last, 4).getValues() : [];
+  if (!last) return [];
+  var rng = sh.getRange(1, 1, last, 4), vals = rng.getValues(), shown = rng.getDisplayValues();
+  var tz = (ss_().getSpreadsheetTimeZone && ss_().getSpreadsheetTimeZone()) || 'America/Chicago';
+  return shown.map(function (row, k) {
+    var v = vals[k][0];
+    if (Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v) && !gameDate_(row[0])) {
+      row = row.slice(); row[0] = Utilities.formatDate(v, tz, 'M/d/yyyy');
+    }
+    return row;
+  });
 }
 
 /** Does the work after the manager confirmed. Throws, with nothing cleared, if the copy isn't right. */
@@ -1111,7 +1153,7 @@ function gameChoices_(m) {
 
 function uniq_(a) { var s = {}; return a.filter(function (x) { if (s[x]) return false; s[x] = 1; return true; }); }
 
-function menuImportResponses() { runSafely_(function () {
+function menuImportResponses() { runSafely_(function () { withLock_(function () {
   var ss = ss_();
   var resp = ss.getSheets().filter(function (s) { return /^Form Responses/.test(s.getName()); })[0];
   if (!resp) throw new Error('No "Form Responses" tab yet. Create the form first, and wait for at least one answer.');
@@ -1138,7 +1180,7 @@ function menuImportResponses() { runSafely_(function () {
   });
   SpreadsheetApp.getUi().alert('Imported ' + updated.length + ' response(s)',
     updated.length ? updated.join(', ') : 'No names matched the Staff tab.', SpreadsheetApp.getUi().ButtonSet.OK);
-}); }
+}); }); }
 
 function runSafely_(fn) {
   // Menu actions run only from the sheet. The web app lets any visitor call any function whose name
@@ -1179,20 +1221,51 @@ function menuSetPin() { runSafely_(function () {
   var pin = r.getResponseText().trim();
   if (pin.length < 4) throw new Error('Use at least 4 characters.');
   PropertiesService.getScriptProperties().setProperty('ADMIN_PIN', pin);
+  CacheService.getScriptCache().remove(ADMIN_TRIES_KEY);     // a new PIN also lifts a wrong-PIN lock
   ui.alert('PIN saved.');
 }); }
+
+// Wrong-PIN limit for the manager screens: anyone with the link can try PINs, and the manager screens
+// show every phone number. After ADMIN_MAX_TRIES wrong PINs the screens close for 15 minutes, even
+// for the right PIN (the sheet menu still works, and Set admin PIN there opens them again at once).
+var ADMIN_MAX_TRIES = 10, ADMIN_TRIES_KEY = 'tries:manager-pin';
 
 function checkPin_(pin) {
   // No built-in default: until Will picks a PIN in the sheet, the manager screens stay closed.
   var real = PropertiesService.getScriptProperties().getProperty('ADMIN_PIN');
   if (!real) throw new Error('The manager screens are closed until a PIN is set. In the sheet, choose ' + teamSafe_().menuName + ' > Set admin PIN for the web app.');
-  if (String(pin) !== real) throw new Error('Wrong PIN.');
+  checkTries_(ADMIN_TRIES_KEY, String(pin) === real, ADMIN_MAX_TRIES,
+    'Too many wrong PINs, so the manager screens are closed for 15 minutes. To open them now, choose Set admin PIN for the web app in the sheet.',
+    function () { return 'Wrong PIN.'; });
 }
 
+// One save at a time, from the web app, the staff page and the sheet menu alike. Calling withLock_
+// again inside it just runs (Apps Script's lock isn't re-entrant, so that would wait on itself).
+var LOCK_DEPTH_ = 0;
 function withLock_(fn) {
+  if (LOCK_DEPTH_) return fn();
   var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
-  try { return fn(); } finally { lock.releaseLock(); }
+  try { lock.waitLock(30000); } catch (e) {
+    throw new Error('The scheduler is busy saving other changes. Nothing was saved: wait a few seconds and try again.');
+  }
+  LOCK_DEPTH_++;
+  try { return fn(); } finally { LOCK_DEPTH_--; lock.releaseLock(); }
+}
+
+/** Manager writes name a person by row and a game by column, from the page as it was loaded. If the
+ *  Staff tab or the game list changed since (a row inserted, the tab sorted), that row or column is
+ *  now someone else: refuse rather than write on the wrong person or date.
+ *  who: { name, label } as the page showed them (either may be null). */
+function checkTarget_(m, i, g, who) {
+  if (i != null && !(i >= 0 && i < m.staff.length && i === Math.floor(i))) throw new Error('That person is not on the Staff tab any more. Reload the page. Nothing was saved.');
+  if (g != null && !(g >= 0 && g < m.nGames && g === Math.floor(g))) throw new Error('That game is not on the Games tab any more. Reload the page. Nothing was saved.');
+  who = who || {};
+  if (i != null && who.name != null && m.staff[i].name !== String(who.name)) {
+    throw new Error('The Staff tab changed since this page loaded (row ' + (i + 2) + ' is now ' + (m.staff[i].name || 'empty') + ', not ' + who.name + '). Reload the page. Nothing was saved.');
+  }
+  if (g != null && who.label != null && m.labels[g] !== String(who.label)) {
+    throw new Error('The game list changed since this page loaded. Reload the page. Nothing was saved.');
+  }
 }
 
 function writeCell_(i, g, value) {
@@ -1226,34 +1299,40 @@ function snapshot_(m) {
 
 function apiLoad(pin) { checkPin_(pin); return snapshot_(load_()); }
 
-function apiAutoFill(pin, g) { checkPin_(pin); return withLock_(function () {
+function apiAutoFill(pin, g, who) { checkPin_(pin); return withLock_(function () {
   var m = load_(), gs = [];
-  if (g === 'all') { for (var k = 0; k < m.nGames; k++) gs.push(k); } else gs = [Number(g)];
+  if (g === 'all') { for (var k = 0; k < m.nGames; k++) gs.push(k); } else { gs = [Number(g)]; checkTarget_(m, null, gs[0], who); }
   var counts = seasonCounts_(m), placed = 0;
   gs.forEach(function (x) { placed += autoFillGame_(m, x, counts).placed.length; });
-  saveGames_(m, gs);
-  var snap = snapshot_(m); snap.message = placed + ' shift(s) placed.'; return snap;
+  var saved = saveGames_(m, gs);
+  var snap = snapshot_(m);
+  snap.message = (placed - saved.skipped) + ' shift(s) placed.' +
+    (saved.skipped ? ' ' + saved.skipped + ' cell(s) changed in the sheet while this ran were left as they are.' : '');
+  return snap;
 }); }
 
-function apiClearGame(pin, g) { checkPin_(pin); return withLock_(function () {
-  var m = load_(); g = Number(g);
+function apiClearGame(pin, g, who) { checkPin_(pin); return withLock_(function () {
+  var m = load_(); g = Number(g); checkTarget_(m, null, g, who);
   m.grid.forEach(function (row) { row[g] = ''; });
   saveGames_(m, [g]);
   return snapshot_(m);
 }); }
 
 /** value: a spot name, '? spot' (asked), 'OFF', or '' to clear. */
-function apiSetCell(pin, i, g, value) { checkPin_(pin); return withLock_(function () {
-  var m = load_(); i = Number(i); g = Number(g);
+function apiSetCell(pin, i, g, value, who) { checkPin_(pin); return withLock_(function () {
+  var m = load_(); i = Number(i); g = Number(g); checkTarget_(m, i, g, who);
+  value = String(value == null ? '' : value);
   m.grid[i][g] = value; writeCell_(i, g, value); writeOpen_(m, g);
   return snapshot_(m);
 }); }
 
 /** Someone dropped: their cell says why (Sick, Called out, No-show) so the season keeps a record,
  *  they're marked unavailable, the call-out is logged, and the app then shows who could cover. */
-function apiDrop(pin, i, g, reason) { checkPin_(pin); return withLock_(function () {
-  var m = load_(); i = Number(i); g = Number(g);
+function apiDrop(pin, i, g, reason, who) { checkPin_(pin); return withLock_(function () {
+  var m = load_(); i = Number(i); g = Number(g); checkTarget_(m, i, g, who);
   reason = CALLOUT_REASONS.indexOf(reason) >= 0 ? reason : 'Called out';
+  // Already out (a second tap, or another device got there first): don't log the call-out twice.
+  if (!cellAt_(m, i, g).w) throw new Error(m.staff[i].name + ' is already marked "' + m.grid[i][g] + '" for this game. Nothing was changed.');
   var spot = cellAt_(m, i, g).s;
   m.grid[i][g] = reason; m.avail[i][g] = 'N';
   writeCell_(i, g, reason);
@@ -1302,8 +1381,8 @@ function apiMoves(pin, g, spotName) {
 }
 
 /** Will approved a move: person i leaves their spot for spotName. Checks the rules again first. */
-function apiMove(pin, i, g, spotName) { checkPin_(pin); return withLock_(function () {
-  var m = load_(); i = Number(i); g = Number(g);
+function apiMove(pin, i, g, spotName, who) { checkPin_(pin); return withLock_(function () {
+  var m = load_(); i = Number(i); g = Number(g); checkTarget_(m, i, g, who);
   var sp = spotByName_(m, spotName);
   var ok = moveCandidates_(m, g, sp).filter(function (c) { return c.idx === i; })[0];
   if (!ok) throw new Error(m.staff[i].name + ' can no longer move to ' + sp.name + '. Reload and try again.');
@@ -1313,14 +1392,14 @@ function apiMove(pin, i, g, spotName) { checkPin_(pin); return withLock_(functio
 }); }
 
 /** Fill one spot only (a party deck that just sold), from people who are free. */
-function apiFillSpot(pin, g, spotName) { checkPin_(pin); return withLock_(function () {
-  var m = load_(); g = Number(g);
+function apiFillSpot(pin, g, spotName, who) { checkPin_(pin); return withLock_(function () {
+  var m = load_(); g = Number(g); checkTarget_(m, null, g, who);
   var sp = spotByName_(m, spotName);
   var placed = fillSpot_(m, g, sp, seasonCounts_(m));
-  if (placed.length) saveGames_(m, [g]);
+  var n = placed.length - (placed.length ? saveGames_(m, [g]).skipped : 0);
   var snap = snapshot_(m);
   snap.stillOpen = Math.max(0, sp.need - filledCount_(m, g, sp.name));
-  snap.message = placed.length + ' placed at ' + sp.name + (snap.stillOpen ? ', ' + snap.stillOpen + ' still open.' : '.');
+  snap.message = n + ' placed at ' + sp.name + (snap.stillOpen ? ', ' + snap.stillOpen + ' still open.' : '.');
   return snap;
 }); }
 
@@ -1330,7 +1409,8 @@ function spotByName_(m, spotName) {
   return sp;
 }
 
-function apiSetDeck(pin, deckName, g, text) { checkPin_(pin); return withLock_(function () {
+function apiSetDeck(pin, deckName, g, text, who) { checkPin_(pin); return withLock_(function () {
+  checkTarget_(load_(), null, Number(g), who);
   var sched = ss_().getSheetByName('Schedule');
   var rows = sched.getRange(CFG.SCHED_DECK_ROWS[0], 3, CFG.SCHED_DECK_ROWS.length, 1).getDisplayValues();
   for (var k = 0; k < rows.length; k++) {
@@ -1344,13 +1424,21 @@ function apiSetDeck(pin, deckName, g, text) { checkPin_(pin); return withLock_(f
 
 function apiProblems(pin) { checkPin_(pin); var m = load_(); return problems_(m, m.labels); }
 
-function apiSaveStaff(pin, i, f) { checkPin_(pin); return withLock_(function () {
-  i = Number(i);
+/** Saves a person from the Staff screen. f holds only the fields Will changed (home, locked, roles,
+ *  wont, prefers, phone, former), so saving can't undo a no-go spot the person just saved from their
+ *  phone, or anything typed in the sheet, while the edit box was open. */
+function apiSaveStaff(pin, i, f, who) { checkPin_(pin); return withLock_(function () {
+  i = Number(i); f = f || {};
+  checkTarget_(load_(), i, null, who);
   var sh = ss_().getSheetByName('Staff');
-  sh.getRange(i + 2, 3, 1, 6).setValues([[
-    f.home || '', f.locked ? 'Yes' : 'No', f.roles || '', f.wont || '', f.prefers || '', f.phone || '']]);
+  var patch = {}, cols = { home: 0, locked: 1, roles: 2, wont: 3, prefers: 4, phone: 5 };
+  Object.keys(cols).forEach(function (k) {
+    if (Object.prototype.hasOwnProperty.call(f, k)) patch[cols[k]] = k === 'locked' ? (f.locked ? 'Yes' : 'No') : String(f[k] == null ? '' : f[k]);
+  });
+  patchRow_(sh.getRange(i + 2, 3, 1, 6), patch);
   var fc = CFG.STAFF_FORMER_COL;
-  if (f.former || (sh.getMaxColumns() >= fc && String(sh.getRange(i + 2, fc).getValue()).trim())) {
+  if (Object.prototype.hasOwnProperty.call(f, 'former') &&
+      (f.former || (sh.getMaxColumns() >= fc && String(sh.getRange(i + 2, fc).getValue()).trim()))) {
     if (sh.getMaxColumns() < fc) sh.insertColumnsAfter(sh.getMaxColumns(), fc - sh.getMaxColumns());
     if (!String(sh.getRange(1, fc).getValue()).trim()) sh.getRange(1, fc).setValue('Former staff');
     sh.getRange(i + 2, fc).setValue(f.former ? 'Yes' : '');
@@ -1361,6 +1449,16 @@ function apiSaveStaff(pin, i, f) { checkPin_(pin); return withLock_(function () 
     .map(function (s) { return s.slice(s.indexOf('): ') + 3); });
   return snap;
 }); }
+
+/** Writes patch {column offset: value} into a one-row range with one read and one write.
+ *  Other cells, formulas included, stay exactly as they are. */
+function patchRow_(rng, patch) {
+  var ks = Object.keys(patch);
+  if (!ks.length) return;
+  var vals = rng.getValues()[0], f = rng.getFormulas()[0];
+  var row = vals.map(function (v, k) { return Object.prototype.hasOwnProperty.call(patch, k) ? patch[k] : (f[k] || v); });
+  rng.setValues([row]);
+}
 
 /* ---------- staff phone page ---------- */
 
@@ -1375,24 +1473,31 @@ function findStaff_(m, name, code) {
   for (var i = 0; i < m.staff.length; i++) {
     if (!m.staff[i].former && m.staff[i].name.toLowerCase() === String(name).trim().toLowerCase()) {
       var want = last4_(m.staff[i].phone);
-      if (want) checkStaffCode_('tries:' + m.staff[i].name.toLowerCase(), want === String(code).trim());
+      if (want) checkTries_('tries:' + m.staff[i].name.toLowerCase(), want === String(code).trim(), STAFF_MAX_TRIES,
+        'Too many wrong tries. Wait 15 minutes, then try again, or text ' + managerWord_() + '.', function (left) {
+          return 'That does not match the phone number we have for you. ' + left + ' tr' + (left > 1 ? 'ies' : 'y') + ' left. Ask ' + managerWord_() + ' to check it.';
+        });
       return i;
     }
   }
   throw new Error('Name not found. Ask ' + managerWord_() + ' to add you.');
 }
 
-function checkStaffCode_(key, ok) {
+/** Counts wrong tries per key in the script cache. Read, check and count happen inside the lock:
+ *  without it, many tries sent at the same moment all read the same count, and each got checked. */
+function checkTries_(key, ok, max, lockedMsg, wrongMsg) {
   var cache = CacheService.getScriptCache();
-  var tries = Number(cache.get(key)) || 0;
-  var wait = 'Too many wrong tries. Wait 15 minutes, then try again, or text ' + managerWord_() + '.';
-  if (tries >= STAFF_MAX_TRIES) throw new Error(wait);   // even the right code waits out the lock
-  if (ok) { if (tries) cache.remove(key); return; }
-  tries++;
-  cache.put(key, String(tries), STAFF_LOCK_SECONDS);
-  if (tries >= STAFF_MAX_TRIES) throw new Error(wait);
-  var left = STAFF_MAX_TRIES - tries;
-  throw new Error('That does not match the phone number we have for you. ' + left + ' tr' + (left > 1 ? 'ies' : 'y') + ' left. Ask ' + managerWord_() + ' to check it.');
+  var quick = Number(cache.get(key)) || 0;
+  if (ok && !quick) return;                              // the everyday case needs no lock
+  var err = withLock_(function () {
+    var tries = Number(cache.get(key)) || 0;
+    if (tries >= max) return lockedMsg;                  // even the right code waits out the lock
+    if (ok) { if (tries) cache.remove(key); return ''; }
+    tries++;
+    cache.put(key, String(tries), STAFF_LOCK_SECONDS);
+    return tries >= max ? lockedMsg : wrongMsg(max - tries);
+  });
+  if (err) throw new Error(err);
 }
 
 /** "5/8/2027" or "Sat 5/8/2027" -> "Sat". '' when the date isn't in that form. */
@@ -1429,15 +1534,25 @@ function apiStaffMe(name, code) {
  *  list) that Will changed while their page was open.
  *  changes: [{ g: game index, label: game label as the page showed it, avail: 'Y' | 'N' }]
  *  wont / prefers: the new list, or null when the person didn't touch it. */
-function apiStaffSave(name, code, changes, wont, prefers) { return withLock_(function () {
-  var m = load_(); var i = findStaff_(m, name, code);
-  var cells = staffChanges_(m, changes);
-  var sh = ss_().getSheetByName('Availability');
-  cells.forEach(function (c) { sh.getRange(CFG.AVAIL_FIRST_ROW + i, CFG.FIRST_GAME_COL + c.g).setValue(c.avail); });
-  if (wont != null) ss_().getSheetByName('Staff').getRange(i + 2, 6).setValue(knownSpots_(m, wont).join(', '));
-  if (prefers != null) ss_().getSheetByName('Staff').getRange(i + 2, 7).setValue(knownSpots_(m, prefers).join(', '));
+function apiStaffSave(name, code, changes, wont, prefers) {
+  // Many staff save in the same few minutes after a text goes out, and saves wait for each other, so
+  // the locked part is kept short: one read and one write for the games, however many changed.
+  withLock_(function () {
+    var m = load_(); var i = findStaff_(m, name, code);
+    var cells = staffChanges_(m, changes);
+    if (cells.length) {
+      var lo = Math.min.apply(null, cells.map(function (c) { return c.g; }));
+      var hi = Math.max.apply(null, cells.map(function (c) { return c.g; }));
+      var patch = {}; cells.forEach(function (c) { patch[c.g - lo] = c.avail; });
+      patchRow_(ss_().getSheetByName('Availability').getRange(CFG.AVAIL_FIRST_ROW + i, CFG.FIRST_GAME_COL + lo, 1, hi - lo + 1), patch);
+    }
+    var lists = {};
+    if (wont != null) lists[0] = knownSpots_(m, wont).join(', ');
+    if (prefers != null) lists[1] = knownSpots_(m, prefers).join(', ');
+    patchRow_(ss_().getSheetByName('Staff').getRange(i + 2, 6, 1, 2), lists);
+  });
   return apiStaffMe(name, code);
-}); }
+}
 
 /** Checks the games a phone sent. Each must still be the same game (by label) at the same position,
  *  so a save from a page opened before the game list changed can't land on the wrong date. */
@@ -1453,4 +1568,4 @@ function staffChanges_(m, changes) {
   });
 }
 
-/*NODE*/if (typeof module !== 'undefined') module.exports = { autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_, checkPin_: checkPin_, findStaff_: findStaff_, staffChanges_: staffChanges_, moveCandidates_: moveCandidates_, fillSpot_: fillSpot_, staffProblems_: staffProblems_, calloutCounts_: calloutCounts_, closest_: closest_, teamFrom_: teamFrom_, reportFor_: reportFor_, gameHeader_: gameHeader_ };
+/*NODE*/if (typeof module !== 'undefined') module.exports = { saveGames_: saveGames_, load_: load_, yn_: yn_, checkTarget_: checkTarget_, newGamesRows_: newGamesRows_, autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_, checkPin_: checkPin_, findStaff_: findStaff_, staffChanges_: staffChanges_, moveCandidates_: moveCandidates_, fillSpot_: fillSpot_, staffProblems_: staffProblems_, calloutCounts_: calloutCounts_, closest_: closest_, teamFrom_: teamFrom_, reportFor_: reportFor_, gameHeader_: gameHeader_ };
