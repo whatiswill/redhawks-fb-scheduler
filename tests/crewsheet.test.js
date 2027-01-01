@@ -70,6 +70,10 @@ check(/OPEN _+/.test(out) && /1 open of 3/.test(out) && /asked, not confirmed/.t
 check(/Lakeport Herons Scheduler/.test(out) && out.indexOf('RedHawks') < 0, 'team name not taken from the page heading');
 check(/Decks not sold: Picnic/.test(out) && /Also working/.test(out), 'unsold decks or also-working list missing');
 check(!/shred/.test(out) && /shred/.test(page.f(Object.assign({}, demo, { phones: true }), 'x', new Date())), 'phone warning wrong');
+// A game whose time isn't out yet (Sat 8/28/2027 on the 2027 list): TBD, not a blank.
+var noTime = page.f(Object.assign({}, demo, { pitch: '', report: '', areas: [{ area: 'Concourse', spots: [{ name: 'Kona', role: 'Beer', need: 2, open: 1,
+  people: [{ name: 'Pat', asked: false, note: '', report: '', phone: '' }] }] }] }), 'x', new Date());
+check(/First pitch TBD/.test(noTime) && /Staff report TBD/.test(noTime) && !/<td class="tm"><\/td>/.test(noTime), 'blank game times should read TBD: ' + noTime.slice(0, 300));
 
 if (fails) { console.error(fails + ' crew sheet check(s) failed'); process.exit(1); }
 console.log('Crew sheet: all checks pass');
