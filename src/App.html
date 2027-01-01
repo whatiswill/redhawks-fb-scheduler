@@ -78,8 +78,15 @@
   .gchip.y { background: var(--s-green); border-color: #a9d398; }
   .gchip.n { background: #fff; color: var(--muted); }
   .gchip.q { background: #fff; border-style: dashed; }
+  .gchip { flex-wrap: wrap; }                          /* with large text the status drops under the date instead of running off the screen */
+  .gchip > span:first-child { flex: 1 1 7em; min-width: 0; }
   .gchip .st { white-space: nowrap; flex: none; font-weight: 600; }
   .gchip.q .st { color: var(--s-yellow-ink); }
+  .gchip.n .st { color: var(--s-red-ink); }
+  header.top.staffhead { position: static; }            /* staff page: don't pin the title, small screens need the room */
+  .lbl { font-size: 14px; font-weight: 600; margin-bottom: -6px; }
+  #sMain .chip { padding: 9px 12px; }
+  #sOut, #sAll, #sNone { min-height: 44px; }
   .savebar { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0 14px; margin-top: 4px; }
   .savebar .muted { text-align: center; margin-bottom: 6px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -125,7 +132,7 @@
 </head>
 <body>
 <div class="loading" id="loading"></div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <? if (mode === 'admin') { ?>
 <header class="top">
@@ -226,16 +233,18 @@
 </main>
 
 <? } else { ?>
-<header class="top"><h1><?= team.staffTitle ?></h1></header>
+<header class="top staffhead"><h1><?= team.staffTitle ?></h1></header>
 <main style="max-width:560px">
   <div id="sLogin" class="card">
     <h2>Find your schedule</h2>
     <div style="display:grid;gap:10px">
-      <select id="sName"><option value="">Choose your name</option></select>
-      <input id="sCode" type="tel" inputmode="numeric" maxlength="4" placeholder="Last 4 digits of your phone">
+      <label class="lbl" for="sName">Your name</label>
+      <select id="sName" disabled><option value="">Loading names...</option></select>
+      <label class="lbl" for="sCode">Last 4 digits of your phone</label>
+      <input id="sCode" type="tel" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="1234">
       <button class="btn primary" id="sGo">Continue</button>
     </div>
-    <div id="sErr" class="err"></div>
+    <div id="sErr" class="err" role="alert"></div>
   </div>
   <div id="sMain" class="hide">
     <div class="card">
@@ -253,7 +262,7 @@
       <h3 style="margin-top:14px">Spots you won't work</h3><div class="chips" id="sWont"></div>
     </div>
     <div class="savebar">
-      <div class="small muted" id="sDirty"></div>
+      <div class="small muted" id="sDirty" role="status" aria-live="polite"></div>
       <button class="btn primary" id="sSave" style="width:100%;padding:12px">Save my availability</button>
     </div>
   </div>
@@ -284,10 +293,14 @@ function call(fn) {
   busy++; $('loading').style.display = 'block';
   return new Promise(function (res, rej) {
     var r = google.script.run.withSuccessHandler(function (v) { if (!--busy) $('loading').style.display = 'none'; res(v); })
-      .withFailureHandler(function (e) { if (!--busy) $('loading').style.display = 'none'; toast(e.message || String(e)); rej(e); });
+      .withFailureHandler(function (e) { if (!--busy) $('loading').style.display = 'none'; toast(friendly(e)); rej(e); });
     r[fn].apply(r, args);
   });
 }
+// A dropped or weak connection comes back as "NetworkError: Connection failure due to HTTP 0" and the like.
+var NET_RE = /network|connection|http 0|failed to fetch|server error|timed? ?out|try again later|service (error|unavailable)/i;
+function isNetErr(e) { return NET_RE.test((e && e.message) || String(e || '')); }
+function friendly(e) { return isNetErr(e) ? 'Can\'t reach the schedule right now. Check your signal and try again.' : ((e && e.message) || String(e)); }
 function openModal(html) { $('modal').innerHTML = html; $('modalBg').classList.add('show'); }
 function closeModal() { $('modalBg').classList.remove('show'); }
 $('modalBg').addEventListener('click', function (e) { if (e.target === $('modalBg')) closeModal(); });
@@ -760,20 +773,38 @@ if (MODE === 'admin') (function () {
 /* ====================== STAFF PHONE PAGE ====================== */
 if (MODE === 'staff') (function () {
   var ME = null, NAME = store('rh_name') || '', CODE = store('rh_code') || '', DIRTY = false, SAVING = false;
-  call('apiStaffNames').then(function (names) {
-    $('sName').innerHTML += names.map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('');
-    if (NAME) { $('sName').value = NAME; $('sCode').value = CODE; go(); }
-  });
+  // Weak ballpark signal: if the name list doesn't arrive, say so plainly and keep trying by itself.
+  var NAME_WAITS = [3, 5, 8, 12, 20, 30], namesTry = 0, namesTimer = null;
+  function loadNames() {
+    clearTimeout(namesTimer);
+    call('apiStaffNames').then(function (names) {
+      $('sName').innerHTML = '<option value="">Choose your name</option>' + names.map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('');
+      $('sName').disabled = false; $('sErr').textContent = ''; $('toast').style.display = 'none';
+      if (NAME) { $('sName').value = NAME; $('sCode').value = CODE; go(); }
+    }, function () {
+      $('toast').style.display = 'none';
+      $('sErr').textContent = 'Can\'t reach the schedule right now (weak signal?). Trying again by itself...';
+      namesTimer = setTimeout(loadNames, NAME_WAITS[Math.min(namesTry++, NAME_WAITS.length - 1)] * 1000);
+    });
+  }
+  loadNames();
+  window.addEventListener('online', function () { if ($('sName').disabled) { namesTry = 0; loadNames(); } });
   $('sGo').onclick = go;
   function go() {
     var n = $('sName').value, c = $('sCode').value.trim();
     if (!n) { $('sErr').textContent = 'Choose your name first.'; return; }
-    $('sErr').textContent = '';
+    $('sErr').textContent = 'Opening your schedule...';
+    $('sGo').disabled = true;
     call('apiStaffMe', n, c).then(function (me) {
+      $('sGo').disabled = false; $('sErr').textContent = '';
       NAME = n; CODE = c; store('rh_name', n); store('rh_code', c); ME = me; DIRTY = false; remember();
       $('toast').style.display = 'none';   // an earlier "wrong code" message shouldn't hang over the page
       $('sLogin').classList.add('hide'); $('sMain').classList.remove('hide'); draw();
-    }, function (e) { $('sErr').textContent = e.message; store('rh_code', null); });   // don't retry a wrong saved code on every visit
+    }, function (e) {
+      $('sGo').disabled = false; $('toast').style.display = 'none';
+      if (isNetErr(e)) { $('sErr').textContent = 'Can\'t reach the schedule right now. Check your signal, then tap Continue again.'; return; }   // keep the saved code: it wasn't wrong
+      $('sErr').textContent = e.message; store('rh_code', null);   // don't retry a wrong saved code on every visit
+    });
   }
   $('sOut').onclick = function () {
     if (DIRTY && !confirm('You have changes that are not saved. Leave anyway?')) return;
@@ -785,7 +816,17 @@ if (MODE === 'staff') (function () {
   function remember() { ORIG = { avail: ME.games.map(function (g) { return g.avail; }), wont: ME.wont.slice().sort().join('|'), prefers: ME.prefers.slice().sort().join('|') }; }
   function changed() { DIRTY = true; if (!SAVING) SAVE_NOTE = ''; draw(); }
   function when(g) { return (g.day ? g.day + ' ' : '') + g.label; }
+  // draw() rebuilds the lists, which would drop the keyboard or screen reader focus to the top of the
+  // page after every tap. Put it back on the same game or spot.
   function draw() {
+    var f = document.activeElement, back = null;
+    if (f && f.dataset && f.dataset.k != null && f.classList.contains('gchip')) back = '.gchip[data-k="' + f.dataset.k + '"]';
+    else if (f && f.dataset && f.dataset.s != null && f.parentNode && f.parentNode.id) back = '#' + f.parentNode.id + ' .chip[data-s="' + f.dataset.s.replace(/["\\]/g, '\\$&') + '"]';
+    drawAll();
+    var t = back && document.querySelector(back);
+    if (t) { try { t.focus({ preventScroll: true }); } catch (e) { t.focus(); } }
+  }
+  function drawAll() {
     $('sHello').textContent = 'Hi ' + firstName(ME.name);
     $('sHome').textContent = ME.home ? 'Your home spot: ' + ME.home : 'You are an alternate, so you fill in wherever we need you.';
     var shifts = ME.games.filter(function (g) { return g.cell ? g.cell.w : (g.shift && g.shift.toUpperCase() !== 'OFF'); });
@@ -814,7 +855,7 @@ if (MODE === 'staff') (function () {
   }
   // A spot can't be both "like to work" and "won't work": picking it in one list takes it out of the other.
   function chips(el, key, extra, other) {
-    $(el).innerHTML = ME.spots.map(function (s) { var on = ME[key].indexOf(lc(s)) >= 0; return '<button class="chip ' + extra + (on ? ' on' : '') + '" data-s="' + esc(s) + '">' + esc(s) + '</button>'; }).join('');
+    $(el).innerHTML = ME.spots.map(function (s) { var on = ME[key].indexOf(lc(s)) >= 0; return '<button class="chip ' + extra + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-s="' + esc(s) + '">' + esc(s) + '</button>'; }).join('');
     $(el).querySelectorAll('.chip').forEach(function (b) {
       b.onclick = function () {
         var s = lc(b.dataset.s), a = ME[key], k = a.indexOf(s);
@@ -841,7 +882,7 @@ if (MODE === 'staff') (function () {
       var msg = (e && e.message) || String(e);
       if (!RETRY_RE.test(msg) || attempt >= RETRY_WAITS.length) throw e;
       var wait = RETRY_WAITS[attempt] * (0.6 + Math.random() * 0.8) * 1000;
-      SAVE_NOTE = 'Lots of people are saving right now. Trying again by itself in a few seconds. Your answers are kept: leave this page open.';
+      SAVE_NOTE = 'Not saved yet (weak signal, or lots of people saving at once). Trying again by itself in a few seconds. Your answers are kept: leave this page open.';
       draw();
       return new Promise(function (r) { setTimeout(r, wait); }).then(function () { return saveWithRetry(args, attempt + 1); });
     });
@@ -873,7 +914,7 @@ if (MODE === 'staff') (function () {
     }, function (e) {
       $('loading').style.display = 'none';
       SAVING = false;
-      SAVE_NOTE = 'Not saved yet: ' + ((e && e.message) || 'the app could not be reached') + ' Your answers are still here. Tap Save to try again.';
+      SAVE_NOTE = 'Not saved yet: ' + (isNetErr(e) || !(e && e.message) ? 'the schedule could not be reached (weak signal?).' : e.message) + ' Your answers are still here. Tap Save to try again.';
       draw();
       toast('Not saved yet. Your answers are still here.');
     });
