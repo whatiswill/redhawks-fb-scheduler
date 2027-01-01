@@ -143,6 +143,7 @@ function onOpen() {
     .addItem('Clear selected game(s)', 'menuClearSelected')
     .addSeparator()
     .addItem('Check for problems', 'menuCheckProblems')
+    .addItem('Clear upcoming shifts of former staff', 'menuClearFormer')
     .addSeparator()
     .addItem('Create availability form', 'menuCreateForm')
     .addItem('Import form responses', 'menuImportResponses')
@@ -1655,7 +1656,61 @@ function apiSaveStaff(pin, i, f, who) { checkPin_(pin); return withLock_(functio
   var tag = 'Staff tab row ' + (i + 2) + ' (';
   snap.warnings = staffProblems_(m).filter(function (s) { return s.indexOf(tag) === 0; })
     .map(function (s) { return s.slice(s.indexOf('): ') + 3); });
+  if (f.former) snap.upcoming = upcomingShifts_(m, i);   // the page offers to clear these
   return snap;
+}); }
+
+/* ---------- someone quits: their upcoming shifts ----------
+ * Marking someone as former staff keeps their shifts, past and upcoming, so nothing changes by surprise.
+ * The app then offers to clear the upcoming ones (Will says yes first), so those spots show as open and
+ * auto-fill and the cover list can fill them. Past games stay as they were. Each cleared shift gets a
+ * line on the Call-outs tab ("Left the team") so there is a record of what was taken off.
+ */
+function upcomingShifts_(m, i) {
+  var out = [];
+  for (var g = 0; g < m.nGames; g++) {
+    var c = cellAt_(m, i, g);
+    if (c.w && upcoming_(m, g)) out.push({ g: g, label: m.labels[g], spot: c.s || m.grid[i][g] });
+  }
+  return out;
+}
+
+function clearUpcoming_(m, i, how) {
+  var list = upcomingShifts_(m, i);
+  if (!list.length) return { cleared: [], opened: [] };
+  list.forEach(function (x) { m.grid[i][x.g] = ''; });
+  var saved = saveGames_(m, list.map(function (x) { return x.g; }));
+  var cleared = list.filter(function (x) { return m.grid[i][x.g] === ''; });   // a cell someone changed meanwhile stays theirs
+  cleared.forEach(function (x) { logCallout_(m, i, x.g, x.spot, 'Left the team (shift cleared)', how); });
+  return { cleared: cleared, skipped: saved.skipped,
+    opened: cleared.map(function (x) { return x.label + ': ' + (openSpots_(m, x.g).join(', ') || 'all filled'); }) };
+}
+
+/** Will said yes: clear a former staff member's upcoming shifts. */
+function apiClearUpcoming(pin, i, who) { checkPin_(pin); return withLock_(function () {
+  var m = loadForWrite_(); i = Number(i); checkTarget_(m, i, null, who);
+  if (!m.staff[i].former) throw new Error(m.staff[i].name + ' is not marked as former staff, so their shifts were left as they are.');
+  var res = clearUpcoming_(m, i, 'Web app');
+  var snap = snapshot_(m);
+  snap.cleared = res.cleared; snap.opened = res.opened;
+  snap.message = res.cleared.length + ' upcoming shift(s) cleared for ' + m.staff[i].name + '.' + (res.skipped ? ' ' + res.skipped + ' changed by someone else meanwhile were left as they are.' : '');
+  return snap;
+}); }
+
+function menuClearFormer() { runSafely_(function () {
+  var ui = SpreadsheetApp.getUi();
+  var m = loadForWrite_(), who = [];
+  m.staff.forEach(function (p, i) { if (p.former) { var u = upcomingShifts_(m, i); if (u.length) who.push({ i: i, u: u }); } });
+  if (!who.length) { ui.alert('Nothing to clear', 'No former staff have upcoming shifts.', ui.ButtonSet.OK); return; }
+  var list = who.map(function (w) { return m.staff[w.i].name + ': ' + w.u.map(function (x) { return x.label + ' ' + x.spot; }).join(', '); }).join('\n');
+  if (ui.alert('Clear upcoming shifts of former staff?', list + '\n\nThese spots will show as open so you can fill them. Past games stay as they were, and each cleared shift is noted on the Call-outs tab.',
+      ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
+  var opened = [], n = 0;
+  withLock_(function () {
+    var m2 = loadForWrite_();
+    who.forEach(function (w) { var r = clearUpcoming_(m2, w.i, 'Sheet menu'); n += r.cleared.length; opened = opened.concat(r.opened); });
+  });
+  ui.alert(n + ' shift(s) cleared', 'Now open:\n' + uniq_(opened).join('\n') + '\n\nUse Auto-fill or Find replacement to fill them.', ui.ButtonSet.OK);
 }); }
 
 /** Writes patch {column offset: value} into a one-row range with one read and one write.
@@ -1776,4 +1831,4 @@ function staffChanges_(m, changes) {
   });
 }
 
-/*NODE*/if (typeof module !== 'undefined') module.exports = { layoutMoves_: layoutMoves_, saveGames_: saveGames_, load_: load_, yn_: yn_, checkTarget_: checkTarget_, newGamesRows_: newGamesRows_, autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_, checkPin_: checkPin_, findStaff_: findStaff_, staffChanges_: staffChanges_, moveCandidates_: moveCandidates_, fillSpot_: fillSpot_, staffProblems_: staffProblems_, calloutCounts_: calloutCounts_, closest_: closest_, crewSheet_: crewSheet_, noteTime_: noteTime_, teamFrom_: teamFrom_, reportFor_: reportFor_, gameHeader_: gameHeader_ };
+/*NODE*/if (typeof module !== 'undefined') module.exports = { upcomingShifts_: upcomingShifts_, layoutMoves_: layoutMoves_, saveGames_: saveGames_, load_: load_, yn_: yn_, checkTarget_: checkTarget_, newGamesRows_: newGamesRows_, autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_, checkPin_: checkPin_, findStaff_: findStaff_, staffChanges_: staffChanges_, moveCandidates_: moveCandidates_, fillSpot_: fillSpot_, staffProblems_: staffProblems_, calloutCounts_: calloutCounts_, closest_: closest_, crewSheet_: crewSheet_, noteTime_: noteTime_, teamFrom_: teamFrom_, reportFor_: reportFor_, gameHeader_: gameHeader_ };

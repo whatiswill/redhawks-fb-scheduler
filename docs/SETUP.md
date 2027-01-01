@@ -6,18 +6,24 @@ Sheet: https://docs.google.com/spreadsheets/d/1g__pB_WyjE1m87DZCNbBPAfpec0wlyEHb
 
 ## One-time setup (about 10 minutes, on a computer)
 
-1. Open the sheet. Go to **Extensions > Apps Script**.
-2. In the editor, replace everything in `Code.gs` with the contents of **Code.gs** from this folder. Click Save.
-3. Click the **+** next to Files, choose **HTML**, and name it exactly `App`. Replace its contents with **App.html** from this folder. Save.
-4. Click **Deploy > New deployment**. Click the gear next to "Select type" and choose **Web app**.
+The three files are in the repo's `src/` folder: `Code.gs`, `App.html` and `appsscript.json`.
+
+1. Open the sheet. Go to **Extensions > Apps Script**. (If that makes a second empty project, use one and delete the other from script.google.com.)
+2. In the editor, replace everything in `Code.gs` with the contents of **src/Code.gs**. Click Save.
+3. Click the **+** next to Files, choose **HTML**, and name it exactly `App`. Replace its contents with **src/App.html**. Save.
+4. Paste the settings file, `appsscript.json`. The editor hides it at first:
+   - Click **Project Settings** (the gear on the left) and tick **Show "appsscript.json" manifest file in editor**.
+   - Go back to **Editor** (the `< >` icon). Open `appsscript.json`, replace everything in it with **src/appsscript.json**, and Save.
+   - This sets the time zone to Central (game dates and "today" depend on it), the V8 script engine the code is written for, and the web app settings below. If you skip it, the script runs in whatever time zone the new project picked.
+5. Click **Deploy > New deployment**. Click the gear next to "Select type" and choose **Web app**.
    - Description: RedHawks Scheduler
    - Execute as: **Me**
    - Who has access: **Anyone**
    - Click Deploy, then **Authorize access**. Google warns that the app isn't verified because it's your own script: click **Advanced > Go to RedHawks F&B Scheduler (unsafe) > Allow**.
-5. Copy the **Web app URL**. That link is the app.
+6. Copy the **Web app URL**. That link is the app.
    - Manager screens: the link as is.
    - Staff phone page: the same link with `?page=staff` on the end. The Staff screen in the app shows it with a Copy button.
-6. Back in the sheet, reload the page. A **RedHawks Scheduler** menu appears. Choose **Set admin PIN for the web app** and pick a PIN. Until you do, the manager screens stay closed (there is no default PIN). Staff pages work either way. After 10 wrong PINs in a row the manager screens close for 15 minutes, even for the right PIN; running **Set admin PIN** again opens them at once.
+7. Back in the sheet, reload the page. A **RedHawks Scheduler** menu appears. Choose **Set admin PIN for the web app** and pick a PIN. Until you do, the manager screens stay closed (there is no default PIN). Staff pages work either way. After 10 wrong PINs in a row the manager screens close for 15 minutes, even for the right PIN; running **Set admin PIN** again opens them at once.
 
 After changing the code later, use **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy** so the same link picks up the change.
 
@@ -38,9 +44,9 @@ Rows on Schedule, Availability and Staff line up by position. Add new people at 
 - **RedHawks Scheduler > Warn before anyone sorts or deletes rows** (run it once): Sheets then asks before anyone changes the name columns of Staff, Schedule and Availability or the date column of Games. It's a warning, not a lock. Adding someone at the bottom shows it once too: press OK.
 - The app remembers which name was on which row. If names or games turn up in different rows later, it stops saving (manager screens, staff page and menu), shows why, and Check for problems lists it first. Undo the sort (Edit > Undo, or File > Version history). If you really did line Schedule and Availability back up by hand, choose **Rows are lined up: clear the warning**.
 
-**Someone quits:** don't delete their row (every row below would slide onto someone else's schedule). Type `Yes` in column K ("Former staff") on the Staff tab, or tick **Former staff** when you edit them on the app's Staff screen. They are never auto-filled or offered as a replacement, drop off the staff page's name list and the availability form, and are hidden from the Season grid and the bench lists. Their past shifts stay. If they're still on an upcoming game, **Check for problems** says so.
+**Someone quits:** don't delete their row (every row below would slide onto someone else's schedule). Type `Yes` in column K ("Former staff") on the Staff tab, or tick **Former staff** when you edit them on the app's Staff screen. They are never auto-filled or offered as a replacement, drop off the staff page's name list and the availability form, and are hidden from the Season grid and the bench lists. Their past shifts stay. If they still have upcoming shifts, the app offers to clear them when you tick **Former staff** on the Staff screen (or run **RedHawks Scheduler > Clear upcoming shifts of former staff** after typing `Yes` in the sheet). It asks first, leaves past games as they were, shows which spots that opens, and notes each cleared shift on the Call-outs tab. Until then, **Check for problems** lists them.
 
-**A rainout made up as a doubleheader:** add the makeup game as a new row at the bottom of Games, even though it's out of date order (a row in the middle would slide every mark after it onto the wrong date). The app adds its column to Schedule and Availability and writes its date and times on top. Nobody has answered for it yet, so ask staff to mark it on the phone page, then auto-fill it. Clear the rained-out game's column with **Clear game** so nobody thinks it's still on.
+**A rainout made up as a doubleheader:** add the makeup game as a new row at the bottom of Games, even though it's out of date order (a row in the middle would slide every mark after it onto the wrong date). The app adds its column to Schedule and Availability and writes its date and times on top. Nobody has answered for it yet: on **Game day** it lists everyone who hasn't said whether they can work it, and **Ask them** gives a ready text for each person (or one for a group text) asking them to mark it on the phone page. Their answers then show on Availability, and auto-fill can use them. The app doesn't copy anyone's answer from the original date, since the makeup date may not suit them. Clear the rained-out game's column with **Clear game** so nobody thinks it's still on.
 
 **Someone says they can't work a game they're already on:** changing it on the phone page doesn't take them off, and the page tells them to text you. On **Game day** their name turns red with "(said can't)", and on **Season** their cell gets a red outline, so you can drop them and find cover.
 
@@ -52,7 +58,7 @@ Nothing about the RedHawks is written into the code any more except as the fallb
 
 For a new team, starting from a blank Google Sheet:
 
-1. Paste `Code.gs` and `App.html` into **Extensions > Apps Script** as in the one-time setup above (the file and the web app steps are the same). Reload the sheet; a **Scheduler** menu appears.
+1. Paste `Code.gs`, `App.html` and `appsscript.json` into **Extensions > Apps Script** as in the one-time setup above (the file and the web app steps are the same). Reload the sheet; a **Scheduler** menu appears.
 2. Choose **Scheduler > Set up this sheet for a new team**. It adds four tabs with their headings: **Settings**, **Staff**, **Spots**, **Games**.
 3. Fill in **Settings**:
 

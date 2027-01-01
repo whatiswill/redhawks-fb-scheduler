@@ -172,6 +172,11 @@
       <div class="seats" id="spare"></div>
       <h3 style="margin-top:14px">Off or not available</h3>
       <div class="seats" id="out"></div>
+      <div id="unansBox" class="hide">
+        <h3 style="margin-top:14px">Haven't said if they can work this game</h3>
+        <div class="seats" id="unans"></div>
+        <button class="btn" id="askUnans" style="margin-top:8px">Ask them</button>
+      </div>
     </div>
   </section>
 
@@ -457,17 +462,22 @@ if (MODE === 'admin') (function () {
       }).join('') + '</div>';
     }).join('');
 
-    var spare = [], out = [], known = {};
+    var spare = [], out = [], unans = [], known = {};
     D.spots.forEach(function (s) { known[lc(s.name)] = 1; });
     D.staff.forEach(function (p, i) {
       var c = String(D.grid[i][G] || '').trim(), pc = cellOf(i, G);
       if (p.former && !pc.w) return;
       if (!c && D.avail[i][G] === 'Y') spare.push('<button class="pill p-yellow" data-i="' + i + '">' + esc(p.name) + '</button>');
+      // Never answered is not the same as can't: a makeup game starts with nobody answered.
+      else if (!c && D.avail[i][G] !== 'N' && !p.former) unans.push(i);
       else if (!pc.w) out.push('<button class="pill p-grey" data-i="' + i + '">' + esc(p.name) + (c ? ' (' + esc(pc.n || (pc.off ? 'off' : c)) + ')' : '') + '</button>');
       else if (!pc.s || !known[lc(pc.s)]) spare.push('<button class="pill p-green" data-i="' + i + '">' + esc(p.name) + ': ' + esc(c) + '</button>');
     });
     $('spare').innerHTML = spare.join('') || '<span class="muted small">Nobody</span>';
     $('out').innerHTML = out.join('') || '<span class="muted small">Nobody</span>';
+    UNANS = unans;
+    $('unansBox').classList.toggle('hide', !unans.length);
+    $('unans').innerHTML = unans.map(function (i) { return '<button class="pill p-grey" data-i="' + i + '">' + esc(D.staff[i].name) + ' (no answer)</button>'; }).join('');
 
     document.querySelectorAll('#v-game [data-open]').forEach(function (b) { b.onclick = function () { pickFor(b.dataset.open); }; });
     document.querySelectorAll('#v-game [data-i]').forEach(function (b) { b.onclick = function () { personMenu(Number(b.dataset.i)); }; });
@@ -477,6 +487,35 @@ if (MODE === 'admin') (function () {
     var g = D.games[G];
     return 'Hi ' + firstName(D.staff[i].name) + ', can you work ' + spot + atGame(g.label) + '? Report at ' + g.report + '. Thanks!' + signed();
   }
+
+  // People who haven't said whether they can work this game (everyone, for a makeup game just added):
+  // a ready text for each, asking them to answer on the staff page. Nothing is marked until they do.
+  var UNANS = [];
+  function askText(i) {
+    var g = D.games[G];
+    return 'Hi ' + firstName(D.staff[i].name) + ', can you work' + atGame(g.label) + (g.pitch ? ' (first pitch ' + g.pitch + (g.report ? ', report ' + g.report : '') + ')' : '') +
+      '? Please tap Can work or Can\'t for it on the staff page' + (APP_URL ? ': ' + APP_URL + '?page=staff' : '') + '. Thanks!' + signed();
+  }
+  $('askUnans').onclick = function () {
+    var g = D.games[G];
+    var html = '<h2>Ask who can work ' + esc(g.label) + '</h2><div class="muted small">' + UNANS.length + ' people haven\'t answered for this game. ' +
+      'The text asks them to mark it on the staff page, so their answer lands on Availability and auto-fill can use it.</div>' +
+      UNANS.map(function (i) {
+        var p = D.staff[i], sms = smsLink(p.phone, askText(i));
+        return '<div class="cand"><div class="who"><b>' + esc(p.name) + '</b><div class="muted small">' + esc(p.home || p.group || '') + (sms && !CAN_TEXT ? ' · ' + esc(p.phone) : '') + '</div></div>' +
+          (sms && CAN_TEXT ? '<a class="btn" href="' + sms + '">Text</a>' : (sms ? '<button class="btn" data-copyask="' + i + '">Copy text</button>' : '<span class="muted small">no phone</span>')) + '</div>';
+      }).join('') +
+      '<div class="row" style="margin-top:12px"><button class="btn grow" id="mCopyAll">Copy one text for everyone</button><button class="btn grow" id="mClose">Close</button></div>';
+    openModal(html);
+    $('mClose').onclick = closeModal;
+    $('modal').querySelectorAll('[data-copyask]').forEach(function (b) {
+      b.onclick = function () { var i = Number(b.dataset.copyask); copyText(askText(i)).then(function () { toast('Text copied. Send it to ' + D.staff[i].name + ' at ' + D.staff[i].phone + '.'); }); };
+    });
+    $('mCopyAll').onclick = function () {
+      var t = 'Can you work' + atGame(g.label) + (g.pitch ? ' (first pitch ' + g.pitch + ')' : '') + '? Please tap Can work or Can\'t for it on the staff page' + (APP_URL ? ': ' + APP_URL + '?page=staff' : '') + '. Thanks!' + signed();
+      copyText(t).then(function () { toast('Text copied, for a group text or the staff group chat.'); });
+    };
+  };
 
   function pickFor(spot, note) {
     call('apiCandidates', PIN, G, spot).then(function (list) {
@@ -676,11 +715,31 @@ if (MODE === 'admin') (function () {
       closeModal();
       if (!Object.keys(f).length) { toast('Nothing changed'); return; }
       call('apiSaveStaff', PIN, i, f, who(i, true)).then(apply).then(function (d) {
+        if (d.upcoming && d.upcoming.length) { offerClear(i, d.upcoming); return; }
         if (d.warnings && d.warnings.length) {
           openModal('<h2>Saved, but check this</h2><ul>' + d.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') +
             '</ul><div class="row"><button class="btn grow" id="mClose">OK</button></div>');
           $('mClose').onclick = closeModal;
         } else toast('Saved');
+      });
+    };
+  }
+
+  // Marked as former staff with shifts still ahead: offer to clear them so the spots show as open.
+  function offerClear(i, list) {
+    var name = D.staff[i].name;
+    openModal('<h2>' + esc(name) + ' still has ' + list.length + ' upcoming shift' + (list.length > 1 ? 's' : '') + '</h2>' +
+      '<ul>' + list.map(function (x) { return '<li>' + esc(x.label + ': ' + x.spot) + '</li>'; }).join('') + '</ul>' +
+      '<div class="muted small">Clear them so those spots show as open and you can fill them? Past games stay as they were, and each cleared shift is noted on the Call-outs tab.</div>' +
+      '<div class="row" style="margin-top:12px"><button class="btn grow" id="mClose">Keep them</button><button class="btn primary grow" id="mClear">Clear ' + list.length + ' shift' + (list.length > 1 ? 's' : '') + '</button></div>');
+    $('mClose').onclick = closeModal;
+    $('mClear').onclick = function () {
+      closeModal();
+      call('apiClearUpcoming', PIN, i, who(i, true)).then(apply).then(function (d) {
+        if (!d.opened || !d.opened.length) return;
+        openModal('<h2>Now open</h2><ul>' + d.opened.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' +
+          '<div class="muted small">Open a game on Game day and tap Open, or use Auto-fill, to fill them.</div><div class="row"><button class="btn grow" id="mClose">OK</button></div>');
+        $('mClose').onclick = closeModal;
       });
     };
   }

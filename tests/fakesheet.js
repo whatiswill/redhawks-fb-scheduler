@@ -132,6 +132,13 @@ function load(ss, opts) {
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'Code.gs'), 'utf8'), sandbox);
   sandbox.alerts = alerts; sandbox.cache = cache; sandbox.props = props; sandbox.locks = locks;
+  // setToday(new Date(2027, 6, 5)): the script's "now" from then on (for upcoming vs past games)
+  sandbox.setToday = function (d) {
+    var RD = vm.runInContext('Date', sandbox), ms = d.getTime();
+    function FD() { if (!arguments.length) return new RD(ms); var a = [null].concat(Array.prototype.slice.call(arguments)); return new (Function.prototype.bind.apply(RD, a))(); }
+    FD.prototype = RD.prototype; FD.now = function () { return ms; }; FD.UTC = RD.UTC; FD.parse = RD.parse;
+    sandbox.Date = FD;
+  };
   return sandbox;
 }
 
