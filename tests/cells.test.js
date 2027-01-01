@@ -66,3 +66,4 @@ if (probs.length) { fails++; console.error('FAIL problems should be empty: ' + J
 
 if (fails) { console.error(fails + ' cell check(s) failed'); process.exit(1); }
 console.log('Cell parsing: all checks pass');
+require('./staff.test.js');
