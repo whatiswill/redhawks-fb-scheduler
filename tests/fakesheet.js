@@ -28,7 +28,14 @@ Sheet.prototype.insertColumnsAfter = function (a, n) { this.maxC += n; };
 Sheet.prototype.insertRowsAfter = function (a, n) { this.maxR += n; };
 Sheet.prototype.getLastRow = function () { for (var r = this.cells.length - 1; r > 0; r--) if ((this.cells[r] || []).some(function (v) { return v !== '' && v !== undefined; })) return r; return 0; };
 Sheet.prototype.getLastColumn = function () { var n = 0; this.cells.forEach(function (row) { (row || []).forEach(function (v, c) { if (v !== '' && v !== undefined) n = Math.max(n, c); }); }); return n; };
-Sheet.prototype.getRange = function (r, c, nr, nc) { return new Range(this, r, c, nr || 1, nc || 1); };
+Sheet.prototype.getRange = function (r, c, nr, nc) {
+  if (typeof r === 'string') {                                   // whole columns like 'A:C'
+    var m = r.match(/^([A-Z]):([A-Z])$/); var c1 = m[1].charCodeAt(0) - 64, c2 = m[2].charCodeAt(0) - 64;
+    var rg = new Range(this, 1, c1, this.maxR, c2 - c1 + 1); rg.a1 = r; return rg;
+  }
+  return new Range(this, r, c, nr || 1, nc || 1);
+};
+Sheet.prototype.getProtections = function () { return (this.protections || []).slice(); };
 Sheet.prototype.getDataRange = function () { return this.getRange(1, 1, Math.max(1, this.getLastRow()), Math.max(1, this.getLastColumn())); };
 Sheet.prototype.getActiveRange = function () { return this.ss.active; };
 Sheet.prototype.getActiveCell = function () { return this.ss.active; };
@@ -49,6 +56,12 @@ Range.prototype.setValues = function (v) {
   return this;
 };
 Range.prototype.setFormulas = Range.prototype.setValues;
+Range.prototype.protect = function () {
+  var sh = this.sh, p = { range: this.a1, desc: '', warn: false };
+  var api = { setDescription: function (d) { p.desc = d; return api; }, setWarningOnly: function (w) { p.warn = w; return api; },
+    getDescription: function () { return p.desc; }, remove: function () { sh.protections = sh.protections.filter(function (x) { return x !== api; }); }, info: p };
+  (sh.protections = sh.protections || []).push(api); return api;
+};
 Range.prototype.setValue = function (v) { this.sh.writes++; this.sh.put(this.r, this.c, v); return this; };
 Range.prototype.clearContent = function () { var sh = this.sh; this.map(function (r, c) { if (sh.cells[r]) sh.cells[r][c] = ''; }); return this; };
 
@@ -102,13 +115,13 @@ function load(ss, opts) {
   };
   var sandbox = {
     module: { exports: {} }, console: console,
-    SpreadsheetApp: { getUi: function () { if (opts.webApp) throw new Error('Cannot call SpreadsheetApp.getUi() from this context.'); return ui; }, getActive: function () { return ss; } },
+    SpreadsheetApp: { ProtectionType: { RANGE: 'RANGE' }, getUi: function () { if (opts.webApp) throw new Error('Cannot call SpreadsheetApp.getUi() from this context.'); return ui; }, getActive: function () { return ss; } },
     LockService: { getScriptLock: function () { return {
       waitLock: function () { if (locks.held) throw new Error('fake lock: already held, this would wait on itself'); locks.held++; locks.taken++; },
       releaseLock: function () { locks.held--; } }; } },
     CacheService: { getScriptCache: function () { return {
       get: function (k) { return cache[k] ? cache[k].v : null; }, put: function (k, v, s) { cache[k] = { v: v, secs: s }; }, remove: function (k) { delete cache[k]; } }; } },
-    PropertiesService: { getScriptProperties: function () { return { getProperty: function (k) { return props[k] || null; }, setProperty: function (k, v) { props[k] = v; } }; },
+    PropertiesService: { getScriptProperties: function () { return { getProperty: function (k) { return props[k] || null; }, setProperty: function (k, v) { props[k] = v; }, deleteProperty: function (k) { delete props[k]; } }; },
       getDocumentProperties: function () { return { getProperty: function () { return null; }, deleteProperty: function () {} }; } },
     Utilities: { formatDate: function (d, tz, fmt) {
       if (fmt === 'M/d/yyyy') return (d.getMonth() + 1) + '/' + d.getDate() + '/' + d.getFullYear();

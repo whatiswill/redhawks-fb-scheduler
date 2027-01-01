@@ -34,6 +34,10 @@ After changing the code later, use **Deploy > Manage deployments > Edit (pencil)
 
 Rows on Schedule, Availability and Staff line up by position. Add new people at the bottom of Staff, then run **RedHawks Scheduler > Add rows for new staff**.
 
+**Don't sort Staff or Games, or delete rows in the middle.** That would move everyone's marks onto the wrong person or date. Two guards:
+- **RedHawks Scheduler > Warn before anyone sorts or deletes rows** (run it once): Sheets then asks before anyone changes the name columns of Staff, Schedule and Availability or the date column of Games. It's a warning, not a lock. Adding someone at the bottom shows it once too: press OK.
+- The app remembers which name was on which row. If names or games turn up in different rows later, it stops saving (manager screens, staff page and menu), shows why, and Check for problems lists it first. Undo the sort (Edit > Undo, or File > Version history). If you really did line Schedule and Availability back up by hand, choose **Rows are lined up: clear the warning**.
+
 **Someone quits:** don't delete their row (every row below would slide onto someone else's schedule). Type `Yes` in column K ("Former staff") on the Staff tab, or tick **Former staff** when you edit them on the app's Staff screen. They are never auto-filled or offered as a replacement, drop off the staff page's name list and the availability form, and are hidden from the Season grid and the bench lists. Their past shifts stay. If they're still on an upcoming game, **Check for problems** says so.
 
 **Typos on the Staff tab:** Home spot, Won't work and Prefers must be spelled like a name on the Spots tab, and Can work like a "Role needed" on the Spots tab. A typo there used to fail silently (the person was just never placed, or their no-go was ignored). **Check for problems** now lists each one at the top with the closest real name, for example `home spot "Leine Lodge" is not on the Spots tab... Did you mean "Leines"?`. Saving a person on the app's Staff screen shows the same warnings for that person.

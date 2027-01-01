@@ -39,6 +39,8 @@ function onOpen() {
     .addSeparator()
     .addItem('Add rows for new staff', 'menuSyncRows')
     .addItem('Set admin PIN for the web app', 'menuSetPin')
+    .addItem('Warn before anyone sorts or deletes rows', 'menuProtectRows')
+    .addItem('Rows are lined up: clear the warning', 'menuResetLayout')
     .addSeparator()
     .addItem('Start a new season (saves a copy first)', 'menuNewSeason')
     .addToUi();
@@ -488,10 +490,111 @@ function load_() {
   deckRows.forEach(function (r) { if (String(r[0]).trim()) decks[String(r[0]).trim().toLowerCase()] = r.slice(1); });
 
   var now = new Date();
-  return { staff: staff, spots: spots, grid: grid, avail: av, decks: decks, labels: labels, nGames: nGames, gameRows: gameRows,
+  var model = { staff: staff, spots: spots, grid: grid, avail: av, decks: decks, labels: labels, nGames: nGames, gameRows: gameRows,
     grid0: grid.map(function (row) { return row.slice(); }),     // the grid as read, so a save writes only what this action changed
     today: new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() };
+  model.moved = layoutCheck_(model);
+  return model;
 }
+
+/* ---------- rows that moved ----------
+ * Schedule and Availability line up with Staff by row, and with Games by position. Sorting the Staff
+ * tab, deleting a row in the middle, or inserting a game in the middle of Games moves every mark onto
+ * a different person or date, and nothing in the sheet shows it. So the app remembers which name was
+ * on which Staff row and which game was in which Games row (script properties), and if a name or game
+ * turns up at a different position later, it stops saving until Will undoes the move or says the rows
+ * are right. New people added at the bottom, renamed people and a whole new season are fine.
+ */
+var LAYOUT_KEY = 'ROW_LAYOUT';
+
+/** [{ what: 'staff' | 'games', name, from, to }] for names or games now at a different position. */
+function layoutMoves_(old, now) {
+  var out = [];
+  ['staff', 'games'].forEach(function (what) {
+    var a = (old && old[what]) || [], b = (now && now[what]) || [], at = {}, seen = {}, dup = {};
+    function key(x) { return String(x == null ? '' : x).trim().toLowerCase(); }
+    a.forEach(function (x, i) { var k = key(x); if (!k) return; if (k in at) dup[k] = 1; at[k] = i; });
+    b.forEach(function (x) { var k = key(x); if (!k) return; if (seen[k]) dup[k] = 1; seen[k] = 1; });
+    b.forEach(function (x, j) {
+      var k = key(x);
+      if (k && !dup[k] && (k in at) && at[k] !== j) out.push({ what: what, name: String(x).trim(), from: at[k], to: j });
+    });
+  });
+  return out;
+}
+
+function layoutMsg_(moved) {
+  var eg = moved.slice(0, 3).map(function (x) {
+    return x.what === 'staff' ? x.name + ' was on Staff tab row ' + (x.from + 2) + ', now row ' + (x.to + 2)
+      : 'the ' + x.name + ' game was Games tab row ' + (x.from + 2) + ', now row ' + (x.to + 2);
+  }).join('; ');
+  return 'Rows moved on the Staff or Games tab since the app last saw them (' + eg + (moved.length > 3 ? '; ' + (moved.length - 3) + ' more' : '') + '). ' +
+    'Schedule and Availability line up with those tabs by position, so shifts and availability would now be on the wrong person or date. ' +
+    'Nothing is saved until this is fixed. Undo the sort or delete (Edit > Undo, or File > Version history). ' +
+    'If the rows really are right, choose RedHawks Scheduler > Rows are lined up: clear the warning.';
+}
+
+/** Compares this load with the remembered layout, and remembers it when nothing moved. */
+function layoutCheck_(m) {
+  if (typeof PropertiesService === 'undefined' || !PropertiesService.getScriptProperties) return [];
+  var props = PropertiesService.getScriptProperties();
+  var now = { staff: m.staff.map(function (p) { return p.name; }), games: m.labels };
+  var raw = props.getProperty(LAYOUT_KEY), old = null;
+  try { old = raw ? JSON.parse(raw) : null; } catch (e) { old = null; }
+  var moved = old ? layoutMoves_(old, now) : [];
+  var text = JSON.stringify(now);
+  if (!moved.length && raw !== text) { try { props.setProperty(LAYOUT_KEY, text); } catch (e) { /* too big to keep: skip the check */ } }
+  return moved;
+}
+
+/** load_ for anything that saves: refuses while rows are out of line. */
+function loadForWrite_() {
+  var m = load_();
+  if (m.moved.length) throw new Error(layoutMsg_(m.moved));
+  return m;
+}
+
+/** load_ for the staff page: while rows are out of line it would show someone else's shifts. */
+function loadForStaff_() {
+  var m = load_();
+  if (m.moved.length) throw new Error('The schedule is being updated right now. Try again in a little while, or text Will.');
+  return m;
+}
+
+function menuResetLayout() { runSafely_(function () {
+  var ui = SpreadsheetApp.getUi();
+  var m = load_();
+  if (!m.moved.length) { ui.alert('Rows are lined up', 'Nothing has moved since the app last saved, so there is no warning to clear.', ui.ButtonSet.OK); return; }
+  if (ui.alert('Clear the moved-rows warning?', layoutMsg_(m.moved).replace(/ Nothing is saved[\s\S]*$/, '') +
+      '\n\nOnly press OK if Schedule and Availability have been put back in line with Staff and Games (each row and column on the right person and date).',
+      ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
+  PropertiesService.getScriptProperties().deleteProperty(LAYOUT_KEY);
+  load_();                                                   // remembers the layout as it is now
+  ui.alert('Warning cleared.');
+}); }
+
+/* ---------- edit warnings on the columns rows line up by ----------
+ * Google's "show a warning" protection on the name and date columns: sorting Staff, deleting a row
+ * or inserting one in the middle touches them, so Sheets asks first. Typing phones, spots and shifts
+ * elsewhere doesn't. Warnings only: nobody is blocked, and the app (running as Will) isn't affected.
+ */
+var PROTECT_DESC = 'RedHawks Scheduler: rows line up by position. Add people and games at the bottom only; don\'t sort or delete rows.';
+var PROTECT_RANGES = [['Staff', 'A:A'], ['Games', 'A:A'], ['Schedule', 'A:C'], ['Availability', 'A:C']];
+
+function menuProtectRows() { runSafely_(function () {
+  var ss = ss_(), done = [];
+  PROTECT_RANGES.forEach(function (t) {
+    var sh = ss.getSheetByName(t[0]);
+    if (!sh) return;
+    sh.getProtections(SpreadsheetApp.ProtectionType.RANGE).forEach(function (p) { if (p.getDescription() === PROTECT_DESC) p.remove(); });
+    sh.getRange(t[1]).protect().setDescription(PROTECT_DESC).setWarningOnly(true);
+    done.push(t[0] + ' ' + t[1]);
+  });
+  SpreadsheetApp.getUi().alert('Edit warnings are on',
+    'Sheets now asks before anyone changes these columns: ' + done.join(', ') + '.\n\n' +
+    'That catches sorting the Staff tab and deleting or inserting rows in the middle. Adding a new person or game at the bottom also shows the warning once: press OK to go on.',
+    SpreadsheetApp.getUi().ButtonSet.OK);
+}); }
 
 /** Availability as typed: "y", "Yes", " Y " all mean Y; "n", "No" mean N. Anything else is kept as is. */
 function yn_(v) {
@@ -556,11 +659,11 @@ function selectedGames_(model) {
 /* ---------- menu actions ---------- */
 
 function menuAutoFillSelected() { runSafely_(function () { withLock_(function () {
-  var m = load_(); var gs = selectedGames_(m); autoFill_(m, gs);
+  var m = loadForWrite_(); var gs = selectedGames_(m); autoFill_(m, gs);
 }); }); }
 
 function menuAutoFillAll() { runSafely_(function () { withLock_(function () {
-  var m = load_(); var gs = []; for (var g = 0; g < m.nGames; g++) gs.push(g); autoFill_(m, gs);
+  var m = loadForWrite_(); var gs = []; for (var g = 0; g < m.nGames; g++) gs.push(g); autoFill_(m, gs);
 }); }); }
 
 function autoFill_(m, gs) {
@@ -578,7 +681,7 @@ function autoFill_(m, gs) {
 }
 
 function menuClearSelected() { runSafely_(function () {
-  var m = load_(); var gs = selectedGames_(m);
+  var m = loadForWrite_(); var gs = selectedGames_(m);
   var ui = SpreadsheetApp.getUi();
   if (ui.alert('Clear ' + gs.length + ' game(s)?', 'This empties every staff cell in the selected game column(s). Party deck rows stay.', ui.ButtonSet.OK_CANCEL) !== ui.Button.OK) return;
   withLock_(function () {
@@ -588,7 +691,7 @@ function menuClearSelected() { runSafely_(function () {
 }); }
 
 function menuFindReplacement() { runSafely_(function () {
-  var m = load_();
+  var m = loadForWrite_();
   var ui = SpreadsheetApp.getUi();
   var sh = ss_().getActiveSheet();
   var cell = sh.getActiveCell();
@@ -662,7 +765,7 @@ function menuConfirmSelected() { runSafely_(function () { withLock_(function () 
 
 function menuCheckProblems() { runSafely_(function () {
   var m = load_();
-  var p = problems_(m, m.labels);
+  var p = (m.moved.length ? [layoutMsg_(m.moved)] : []).concat(problems_(m, m.labels));
   var ui = SpreadsheetApp.getUi();
   if (!p.length) { ui.alert('No problems found', 'Nobody is double-booked, scheduled while unavailable, or placed in a no-go spot.', ui.ButtonSet.OK); return; }
   var shown = p.slice(0, 25).join('\n');
@@ -937,7 +1040,7 @@ function menuImportResponses() { runSafely_(function () { withLock_(function () 
   var latest = {};
   for (var r = 1; r < data.length; r++) latest[String(data[r][cName]).trim()] = data[r];
 
-  var m = load_();
+  var m = loadForWrite_();
   var staffSh = ss.getSheetByName('Staff'), avail = ss.getSheetByName('Availability');
   var updated = [];
   m.staff.forEach(function (p, i) {
@@ -1060,14 +1163,15 @@ function snapshot_(m) {
     }),
     grid: m.grid, avail: m.avail, decks: m.decks,
     cells: m.grid.map(function (row, i) { return row.map(function (x, g) { return cellAt_(m, i, g); }); }),
-    counts: seasonCounts_(m), callouts: calloutCounts_(m)
+    counts: seasonCounts_(m), callouts: calloutCounts_(m),
+    moved: m.moved && m.moved.length ? layoutMsg_(m.moved) : ''
   };
 }
 
 function apiLoad(pin) { checkPin_(pin); return snapshot_(load_()); }
 
 function apiAutoFill(pin, g, who) { checkPin_(pin); return withLock_(function () {
-  var m = load_(), gs = [];
+  var m = loadForWrite_(), gs = [];
   if (g === 'all') { for (var k = 0; k < m.nGames; k++) gs.push(k); } else { gs = [Number(g)]; checkTarget_(m, null, gs[0], who); }
   var counts = seasonCounts_(m), placed = 0;
   gs.forEach(function (x) { placed += autoFillGame_(m, x, counts).placed.length; });
@@ -1079,7 +1183,7 @@ function apiAutoFill(pin, g, who) { checkPin_(pin); return withLock_(function ()
 }); }
 
 function apiClearGame(pin, g, who) { checkPin_(pin); return withLock_(function () {
-  var m = load_(); g = Number(g); checkTarget_(m, null, g, who);
+  var m = loadForWrite_(); g = Number(g); checkTarget_(m, null, g, who);
   m.grid.forEach(function (row) { row[g] = ''; });
   saveGames_(m, [g]);
   return snapshot_(m);
@@ -1087,7 +1191,7 @@ function apiClearGame(pin, g, who) { checkPin_(pin); return withLock_(function (
 
 /** value: a spot name, '? spot' (asked), 'OFF', or '' to clear. */
 function apiSetCell(pin, i, g, value, who) { checkPin_(pin); return withLock_(function () {
-  var m = load_(); i = Number(i); g = Number(g); checkTarget_(m, i, g, who);
+  var m = loadForWrite_(); i = Number(i); g = Number(g); checkTarget_(m, i, g, who);
   value = String(value == null ? '' : value);
   m.grid[i][g] = value; writeCell_(i, g, value); writeOpen_(m, g);
   return snapshot_(m);
@@ -1096,7 +1200,7 @@ function apiSetCell(pin, i, g, value, who) { checkPin_(pin); return withLock_(fu
 /** Someone dropped: their cell says why (Sick, Called out, No-show) so the season keeps a record,
  *  they're marked unavailable, the call-out is logged, and the app then shows who could cover. */
 function apiDrop(pin, i, g, reason, who) { checkPin_(pin); return withLock_(function () {
-  var m = load_(); i = Number(i); g = Number(g); checkTarget_(m, i, g, who);
+  var m = loadForWrite_(); i = Number(i); g = Number(g); checkTarget_(m, i, g, who);
   reason = CALLOUT_REASONS.indexOf(reason) >= 0 ? reason : 'Called out';
   // Already out (a second tap, or another device got there first): don't log the call-out twice.
   if (!cellAt_(m, i, g).w) throw new Error(m.staff[i].name + ' is already marked "' + m.grid[i][g] + '" for this game. Nothing was changed.');
@@ -1149,7 +1253,7 @@ function apiMoves(pin, g, spotName) {
 
 /** Will approved a move: person i leaves their spot for spotName. Checks the rules again first. */
 function apiMove(pin, i, g, spotName, who) { checkPin_(pin); return withLock_(function () {
-  var m = load_(); i = Number(i); g = Number(g); checkTarget_(m, i, g, who);
+  var m = loadForWrite_(); i = Number(i); g = Number(g); checkTarget_(m, i, g, who);
   var sp = spotByName_(m, spotName);
   var ok = moveCandidates_(m, g, sp).filter(function (c) { return c.idx === i; })[0];
   if (!ok) throw new Error(m.staff[i].name + ' can no longer move to ' + sp.name + '. Reload and try again.');
@@ -1160,7 +1264,7 @@ function apiMove(pin, i, g, spotName, who) { checkPin_(pin); return withLock_(fu
 
 /** Fill one spot only (a party deck that just sold), from people who are free. */
 function apiFillSpot(pin, g, spotName, who) { checkPin_(pin); return withLock_(function () {
-  var m = load_(); g = Number(g); checkTarget_(m, null, g, who);
+  var m = loadForWrite_(); g = Number(g); checkTarget_(m, null, g, who);
   var sp = spotByName_(m, spotName);
   var placed = fillSpot_(m, g, sp, seasonCounts_(m));
   var n = placed.length - (placed.length ? saveGames_(m, [g]).skipped : 0);
@@ -1177,7 +1281,7 @@ function spotByName_(m, spotName) {
 }
 
 function apiSetDeck(pin, deckName, g, text, who) { checkPin_(pin); return withLock_(function () {
-  checkTarget_(load_(), null, Number(g), who);
+  checkTarget_(loadForWrite_(), null, Number(g), who);
   var sched = ss_().getSheetByName('Schedule');
   var rows = sched.getRange(CFG.SCHED_DECK_ROWS[0], 3, CFG.SCHED_DECK_ROWS.length, 1).getDisplayValues();
   for (var k = 0; k < rows.length; k++) {
@@ -1189,14 +1293,14 @@ function apiSetDeck(pin, deckName, g, text, who) { checkPin_(pin); return withLo
   return snapshot_(m);
 }); }
 
-function apiProblems(pin) { checkPin_(pin); var m = load_(); return problems_(m, m.labels); }
+function apiProblems(pin) { checkPin_(pin); var m = load_(); return (m.moved.length ? [layoutMsg_(m.moved)] : []).concat(problems_(m, m.labels)); }
 
 /** Saves a person from the Staff screen. f holds only the fields Will changed (home, locked, roles,
  *  wont, prefers, phone, former), so saving can't undo a no-go spot the person just saved from their
  *  phone, or anything typed in the sheet, while the edit box was open. */
 function apiSaveStaff(pin, i, f, who) { checkPin_(pin); return withLock_(function () {
   i = Number(i); f = f || {};
-  checkTarget_(load_(), i, null, who);
+  checkTarget_(loadForWrite_(), i, null, who);
   var sh = ss_().getSheetByName('Staff');
   var patch = {}, cols = { home: 0, locked: 1, roles: 2, wont: 3, prefers: 4, phone: 5 };
   Object.keys(cols).forEach(function (k) {
@@ -1285,7 +1389,7 @@ function knownSpots_(m, list) {
 function apiStaffNames() { return uniq_(load_().staff.filter(function (p) { return p.name && !p.former; }).map(function (p) { return p.name; })).sort(); }
 
 function apiStaffMe(name, code) {
-  var m = load_(); var i = findStaff_(m, name, code); var p = m.staff[i];
+  var m = loadForStaff_(); var i = findStaff_(m, name, code); var p = m.staff[i];
   return {
     name: p.name, home: p.home, locked: p.locked,
     spots: uniq_(m.spots.map(function (s) { return s.name; })),
@@ -1305,7 +1409,7 @@ function apiStaffSave(name, code, changes, wont, prefers) {
   // Many staff save in the same few minutes after a text goes out, and saves wait for each other, so
   // the locked part is kept short: one read and one write for the games, however many changed.
   withLock_(function () {
-    var m = load_(); var i = findStaff_(m, name, code);
+    var m = loadForStaff_(); var i = findStaff_(m, name, code);
     var cells = staffChanges_(m, changes);
     if (cells.length) {
       var lo = Math.min.apply(null, cells.map(function (c) { return c.g; }));
@@ -1335,4 +1439,4 @@ function staffChanges_(m, changes) {
   });
 }
 
-/*NODE*/if (typeof module !== 'undefined') module.exports = { saveGames_: saveGames_, load_: load_, yn_: yn_, checkTarget_: checkTarget_, newGamesRows_: newGamesRows_, autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_, checkPin_: checkPin_, findStaff_: findStaff_, staffChanges_: staffChanges_, moveCandidates_: moveCandidates_, fillSpot_: fillSpot_, staffProblems_: staffProblems_, calloutCounts_: calloutCounts_, closest_: closest_ };
+/*NODE*/if (typeof module !== 'undefined') module.exports = { layoutMoves_: layoutMoves_, saveGames_: saveGames_, load_: load_, yn_: yn_, checkTarget_: checkTarget_, newGamesRows_: newGamesRows_, autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_, checkPin_: checkPin_, findStaff_: findStaff_, staffChanges_: staffChanges_, moveCandidates_: moveCandidates_, fillSpot_: fillSpot_, staffProblems_: staffProblems_, calloutCounts_: calloutCounts_, closest_: closest_ };
