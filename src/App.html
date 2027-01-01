@@ -106,6 +106,7 @@
   </nav>
 </header>
 <main>
+  <div id="movedWarn" class="card hide" style="border-color:#d77;background:#fff5f5;color:var(--s-red-ink)"></div>
   <div id="login" class="card" style="max-width:380px;margin:40px auto">
     <h2>Manager sign-in</h2>
     <div class="row"><input id="pin" type="password" placeholder="PIN" class="grow"><button class="btn primary" id="pinGo">Open</button></div>
@@ -265,7 +266,7 @@ if (MODE === 'admin') (function () {
 
   function signIn(pin) {
     return call('apiLoad', pin).then(function (d) {
-      PIN = pin; store('rh_pin', pin); D = d;
+      PIN = pin; store('rh_pin', pin); D = d; showMoved();
       $('login').classList.add('hide'); $('nav').classList.remove('hide');
       G = 0; buildGameSel(); show('game');
     }, function (e) { $('pinErr').textContent = e.message || 'Could not sign in.'; store('rh_pin', null); });
@@ -288,7 +289,9 @@ if (MODE === 'admin') (function () {
     if (VIEW === 'staff') renderStaff();
     if (VIEW === 'problems') runProblems();
   }
-  function apply(d) { D = d; if (d && d.message) toast(d.message); render(); return d; }
+  function apply(d) { D = d; showMoved(); if (d && d.message) toast(d.message); render(); return d; }
+  // Rows moved on Staff or Games: the server refuses every save until it's fixed, so say why up top.
+  function showMoved() { $('movedWarn').textContent = (D && D.moved) || ''; $('movedWarn').classList.toggle('hide', !(D && D.moved)); }
 
   /* ---- game day ---- */
   function buildGameSel() {
