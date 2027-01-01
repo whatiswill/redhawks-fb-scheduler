@@ -89,6 +89,32 @@
   .shift:first-child { border-top: 0; }
   .err { color: var(--s-red-ink); margin-top: 8px; }
   .hide { display: none !important; }
+  /* Crew sheet: one game on one letter page, for game day if the app or the internet is down. */
+  .sheet { background: #fff; color: #000; max-width: 8.5in; margin: 0 auto; padding: .45in .5in; border: 1px solid var(--line); font-size: 10.5px; line-height: 1.25; }
+  .sheet .sh-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; border-bottom: 2px solid #000; padding-bottom: 4px; margin-bottom: 6px; }
+  .sheet .sh-top h2 { font-size: 17px; margin: 0; }
+  .sheet .sh-top .sh-sum { text-align: right; font-size: 11px; }
+  .sheet .sh-cols { column-count: 2; column-gap: .3in; }
+  .sheet .sh-area { break-inside: avoid; margin-bottom: 7px; }
+  .sheet .sh-area h3 { color: #000; font-size: 10.5px; margin: 0 0 2px; border-bottom: 1px solid #000; }
+  .sheet table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .sheet td { padding: 1.5px 3px; border-bottom: 1px solid #ccc; vertical-align: top; overflow-wrap: anywhere; }
+  .sheet td.st { width: 27%; font-weight: 700; }
+  .sheet td.rl { width: 15%; color: #444; }
+  .sheet td.tm { width: 13%; text-align: right; white-space: nowrap; }
+  .sheet td.ck { width: 14px; }
+  .sheet tr.open td.nm { font-weight: 700; }
+  .sheet tr.cont td { border-top: 0; }
+  .sheet .box { display: inline-block; width: 9px; height: 9px; border: 1px solid #000; }
+  .sheet .sh-foot { margin-top: 6px; border-top: 1px solid #000; padding-top: 3px; font-size: 9.5px; color: #333; }
+  @media print {
+    @page { size: letter; margin: 0; }
+    body { background: #fff; }
+    body > *:not(main), header.top, main > *:not(#v-print), #v-print .no-print { display: none !important; }
+    main { max-width: none; padding: 0; margin: 0; }
+    #v-print { display: block !important; }
+    .sheet { border: 0; max-width: none; }
+  }
 </style>
 </head>
 <body>
@@ -127,6 +153,7 @@
       <div class="row" style="margin-top:12px">
         <button class="btn primary" id="fillG">Auto-fill this game</button>
         <button class="btn" id="clearG">Clear game</button>
+        <button class="btn" id="printG">Crew sheet to print</button>
       </div>
     </div>
     <div class="card">
@@ -140,6 +167,19 @@
       <h3 style="margin-top:14px">Off or not available</h3>
       <div class="seats" id="out"></div>
     </div>
+  </section>
+
+  <section id="v-print" class="hide">
+    <div class="card no-print">
+      <div class="row">
+        <div class="grow"><b>Crew sheet</b><div class="muted small">A paper backup in case the app or the internet is down at the ballpark. Print it, or save it as a PDF, the day before. Changes made after you print are not on it.</div></div>
+        <label class="small"><input type="checkbox" id="printPhones"> Add phone numbers</label>
+        <button class="btn" id="printBack">Back</button>
+        <button class="btn primary" id="printGo">Print or save as PDF</button>
+      </div>
+      <div class="muted small" id="printPhoneNote" style="margin-top:6px">Phone numbers are left off: the sheet sits at the stands where anyone can read it.</div>
+    </div>
+    <div class="sheet" id="sheet"></div>
   </section>
 
   <section id="v-season" class="hide">
@@ -255,6 +295,37 @@ function copyText(text) {
 }
 var NOCELL = { w: false, s: '', a: false, off: false, n: '', u: false };
 
+/** The crew sheet's HTML (see crewSheet_ in Code.gs). title = the page's own heading, so a team's name comes from wherever the app gets it. */
+function crewSheetHtml(c, title, printed) {
+  function time(p) { return esc(p.report); }
+  function nameCell(p) { return esc(p.name) + (p.asked ? ' <i>(asked, not confirmed)</i>' : '') + (p.note ? ' <span style="color:#444">(' + esc(p.note) + ')</span>' : '') + (p.phone ? ' <span style="color:#444">' + esc(p.phone) + '</span>' : ''); }
+  var html = '<div class="sh-top"><div><div style="font-size:10px">' + esc(title) + ' &middot; Crew sheet</div><h2>' + esc(c.label) +
+    (c.promo ? ' &middot; ' + esc(c.promo) : '') + '</h2><div>First pitch ' + esc(c.pitch) + ' &middot; Staff report ' + esc(c.report) + '</div></div>' +
+    '<div class="sh-sum"><b>' + (c.open ? c.open + ' open of ' + c.seats : 'All ' + c.seats + ' filled') + '</b><br>' +
+    (c.unsold.length ? 'Decks not sold: ' + esc(c.unsold.join(', ')) : 'All party decks sold') + '</div></div><div class="sh-cols">';
+  c.areas.forEach(function (a) {
+    html += '<div class="sh-area"><h3>' + esc(a.area) + '</h3><table>';
+    a.spots.forEach(function (s) {
+      var rows = s.people.map(function (p) { return { p: p }; });
+      for (var k = 0; k < s.open; k++) rows.push({ open: true });
+      rows.forEach(function (r, k) {
+        html += '<tr class="' + (r.open ? 'open' : '') + (k ? ' cont' : '') + '"><td class="ck"><span class="box"></span></td><td class="st">' + (k ? '' : esc(s.name)) + '</td>' +
+          '<td class="nm">' + (r.open ? 'OPEN ____________' : nameCell(r.p)) + '</td><td class="rl">' + esc(s.role) + '</td><td class="tm">' + (r.open ? esc(c.report) : time(r.p)) + '</td></tr>';
+      });
+    });
+    html += '</table></div>';
+  });
+  if (c.elsewhere.length) {
+    html += '<div class="sh-area"><h3>Also working</h3><table>' + c.elsewhere.map(function (p) {
+      return '<tr><td class="ck"><span class="box"></span></td><td class="st">' + esc(p.where) + '</td><td class="nm">' + nameCell(p) + '</td><td class="rl"></td><td class="tm">' + time(p) + '</td></tr>';
+    }).join('') + '</table></div>';
+  }
+  html += '</div><div class="sh-foot">Printed ' + esc(printed.toLocaleString([], { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })) +
+    '. Changes after this time are not on this sheet. Check the box when each person arrives; write names in the open spots.' +
+    (c.phones ? ' <b>Has phone numbers: keep with a lead and shred after the game.</b>' : '') + '</div>';
+  return html;
+}
+
 /* ====================== MANAGER ====================== */
 if (MODE === 'admin') (function () {
   var PIN = store('rh_pin') || '';
@@ -279,7 +350,7 @@ if (MODE === 'admin') (function () {
   function show(v) {
     VIEW = v;
     document.querySelectorAll('#nav button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === v); });
-    ['game', 'season', 'staff', 'problems'].forEach(function (k) { $('v-' + k).classList.toggle('hide', k !== v); });
+    ['game', 'season', 'staff', 'problems', 'print'].forEach(function (k) { $('v-' + k).classList.toggle('hide', k !== v); });
     render();
   }
   function render() {
@@ -292,6 +363,20 @@ if (MODE === 'admin') (function () {
   function apply(d) { D = d; showMoved(); if (d && d.message) toast(d.message); render(); return d; }
   // Rows moved on Staff or Games: the server refuses every save until it's fixed, so say why up top.
   function showMoved() { $('movedWarn').textContent = (D && D.moved) || ''; $('movedWarn').classList.toggle('hide', !(D && D.moved)); }
+
+  /* ---- crew sheet ---- */
+  $('printG').onclick = function () { $('printPhones').checked = false; loadSheet().then(function () { show('print'); window.scrollTo(0, 0); }); };
+  $('printBack').onclick = function () { show('game'); };
+  $('printPhones').onchange = function () { loadSheet(); };
+  $('printGo').onclick = function () { window.print(); };
+  function loadSheet() {
+    var phones = $('printPhones').checked;
+    return call('apiCrewSheet', PIN, G, phones, who(null)).then(function (c) {
+      $('sheet').innerHTML = crewSheetHtml(c, document.querySelector('header.top h1').textContent, new Date());
+      $('printPhoneNote').textContent = phones ? 'Phone numbers are on this copy. Keep it with a lead, not at the stands, and shred it after the game.'
+        : 'Phone numbers are left off: the sheet sits at the stands where anyone can read it.';
+    });
+  }
 
   /* ---- game day ---- */
   function buildGameSel() {

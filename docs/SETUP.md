@@ -59,6 +59,14 @@ What it does, in this order:
 
 Staff and Spots are not touched: names, home spots, locked stands, no-gos, preferences and phones carry over. This only runs from the sheet menu, never from the web app or the staff link.
 
+## Paper backup for game day
+If the app or the ballpark's internet goes down, you still need the crew list. On **Game day**, pick the game and tap **Crew sheet to print**, then **Print or save as PDF**. Do it the day before (and again if you make late changes; the sheet says when it was printed).
+
+- One letter page for a normal game: each stand, who works it, role, report time, and a blank line for each open spot. A time written in a cell ("Start 7:30") shows as that person's report time.
+- A box to check as each person arrives. People asked but not confirmed are marked. People working a spot that isn't on the Spots tab (or an unsold deck) are listed under "Also working".
+- Phone numbers are left off, because the paper sits at the stands. Tick **Add phone numbers** for a copy a lead keeps; it says to shred it after the game.
+- Saving as a PDF on your phone works too (Print, then share or save the PDF), so the list is there with no signal.
+
 ## What you can type in a Schedule cell
 
 The app reads the same shorthand as your 2026 sheets:

@@ -1149,9 +1149,7 @@ function writeOpen_(m, g) {
 }
 
 function snapshot_(m) {
-  var areas = {};
-  var spotRows = ss_().getSheetByName('Spots').getRange(2, 1, m.spots.length, 2).getDisplayValues();
-  spotRows.forEach(function (r) { areas[String(r[0]).trim().toLowerCase()] = r[1]; });
+  var areas = spotAreas_(ss_());
   return {
     games: m.gameRows.map(function (r, g) {
       return { label: m.labels[g], date: r[0], pitch: r[1], report: r[2], promo: r[3] };
@@ -1292,6 +1290,77 @@ function apiSetDeck(pin, deckName, g, text, who) { checkPin_(pin); return withLo
   var m = load_(); writeOpen_(m, Number(g));
   return snapshot_(m);
 }); }
+
+/* ---------- crew sheet: one game on paper ----------
+ * A backup for game day in case the web app or the ballpark's internet is down: print it (or save the
+ * PDF) the day before. Each stand, who works it, their role and report time, and open spots to write in.
+ * Phone numbers are left off unless asked for, since the paper sits at the stands where anyone can read it.
+ */
+
+/** "Start 7:30", "at 5:15 pm", "6pm" -> "7:30" / "5:15 PM" / "6 PM". '' when the note holds no start time. */
+function noteTime_(note) {
+  // A time at the start ("5:30", "6pm"), or after a start word anywhere ("Kona start 6:30").
+  var t = String(note || '').trim().match(/(?:^|\b(start(?:s|ing)?|at|arriv\w*|show up)\s*(?:at\s*)?)(\d{1,2})(?::(\d\d))?\s*(am|pm)?(?![\w:])/i);
+  if (!t) return '';
+  t = t.slice(1); var word = t.shift();
+  if (!word && !t[1] && !t[2]) return '';                  // a bare number ("2 hrs") is not a time
+  if (Number(t[0]) > 23 || (t[1] && Number(t[1]) > 59)) return '';
+  return t[0] + (t[1] ? ':' + t[1] : '') + (t[2] ? ' ' + t[2].toUpperCase() : '');
+}
+
+/** { spot name (lower): area } from the Spots tab's Area column. */
+function spotAreas_(ss) {
+  var sh = ss.getSheetByName('Spots'), last = lastRowIn_(sh, 1), out = {};
+  if (last >= 2) sh.getRange(2, 1, last - 1, 2).getDisplayValues().forEach(function (r) {
+    var k = String(r[0]).trim().toLowerCase(); if (k && !(k in out)) out[k] = String(r[1]).trim();
+  });
+  return out;
+}
+
+/**
+ * The crew sheet for game g: { label, date, pitch, report, promo, phones, seats, open,
+ *   areas: [{ area, spots: [{ name, role, need, open, people: [{ name, asked, note, report, phone }] }] }],
+ *   elsewhere: [{ name, where, asked, note, report, phone }],   // working this game, not in a needed spot
+ *   unsold: [deck names] }
+ * Areas and spots keep the Spots tab's order; people keep the Staff tab's order.
+ */
+function crewSheet_(m, g, areaOf, withPhones) {
+  var r = m.gameRows[g] || [], report = String(r[2] || '');
+  var out = { label: m.labels[g], date: String(r[0] || ''), pitch: String(r[1] || ''), report: report, promo: String(r[3] || ''),
+    phones: !!withPhones, seats: 0, open: 0, areas: [], elsewhere: [], unsold: [] };
+  function person(i, c, where) {
+    var p = { name: m.staff[i].name, asked: !!c.a, note: c.n || '', report: noteTime_(c.n) || report, phone: withPhones ? String(m.staff[i].phone || '') : '' };
+    if (where != null) p.where = where;
+    return p;
+  }
+  var need = neededSpots_(m, g), placed = {}, byArea = {};
+  need.forEach(function (sp) {
+    var key = sp.name.toLowerCase(), people = [];
+    for (var i = 0; i < m.staff.length; i++) {
+      var c = cellAt_(m, i, g);
+      if (c.w && c.s.toLowerCase() === key) { people.push(person(i, c)); placed[i] = 1; }
+    }
+    var open = Math.max(0, sp.need - people.length), a = (areaOf || {})[key] || 'Other';
+    out.seats += sp.need; out.open += open;
+    if (!byArea[a]) { byArea[a] = { area: a, spots: [] }; out.areas.push(byArea[a]); }
+    byArea[a].spots.push({ name: sp.name, role: sp.role, need: sp.need, open: open, people: people });
+  });
+  for (var i = 0; i < m.staff.length; i++) {
+    var c = cellAt_(m, i, g);
+    if (c.w && !placed[i]) out.elsewhere.push(person(i, c, c.s || String(m.grid[i][g]).trim()));
+  }
+  m.spots.forEach(function (sp) { if (sp.deck && need.indexOf(sp) < 0) out.unsold.push(sp.name); });
+  return out;
+}
+
+/** The crew sheet for game g (see crewSheet_). Reads only. Refused while rows are out of line, since
+ *  the names would land on the wrong spots on paper. */
+function apiCrewSheet(pin, g, withPhones, who) {
+  checkPin_(pin);
+  var m = loadForWrite_();
+  checkTarget_(m, null, g, who);
+  return crewSheet_(m, g, spotAreas_(ss_()), withPhones === true);
+}
 
 function apiProblems(pin) { checkPin_(pin); var m = load_(); return (m.moved.length ? [layoutMsg_(m.moved)] : []).concat(problems_(m, m.labels)); }
 
@@ -1439,4 +1508,4 @@ function staffChanges_(m, changes) {
   });
 }
 
-/*NODE*/if (typeof module !== 'undefined') module.exports = { layoutMoves_: layoutMoves_, saveGames_: saveGames_, load_: load_, yn_: yn_, checkTarget_: checkTarget_, newGamesRows_: newGamesRows_, autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_, checkPin_: checkPin_, findStaff_: findStaff_, staffChanges_: staffChanges_, moveCandidates_: moveCandidates_, fillSpot_: fillSpot_, staffProblems_: staffProblems_, calloutCounts_: calloutCounts_, closest_: closest_ };
+/*NODE*/if (typeof module !== 'undefined') module.exports = { layoutMoves_: layoutMoves_, saveGames_: saveGames_, load_: load_, yn_: yn_, checkTarget_: checkTarget_, newGamesRows_: newGamesRows_, autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_, checkPin_: checkPin_, findStaff_: findStaff_, staffChanges_: staffChanges_, moveCandidates_: moveCandidates_, fillSpot_: fillSpot_, staffProblems_: staffProblems_, calloutCounts_: calloutCounts_, closest_: closest_, crewSheet_: crewSheet_, noteTime_: noteTime_ };
