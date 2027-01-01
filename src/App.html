@@ -292,6 +292,8 @@ function openModal(html) { $('modal').innerHTML = html; $('modalBg').classList.a
 function closeModal() { $('modalBg').classList.remove('show'); }
 $('modalBg').addEventListener('click', function (e) { if (e.target === $('modalBg')) closeModal(); });
 function firstName(n) { return String(n).split(' ')[0]; }
+// A game whose time isn't out yet (blank First pitch or Staff report on Games) shows "TBD", not a gap.
+function tbd(t) { return String(t == null ? '' : t).trim() || 'TBD'; }
 function smsLink(phone, body) { var d = String(phone || '').replace(/[^\d+]/g, ''); return d ? 'sms:' + d + '?&body=' + encodeURIComponent(body) : ''; }
 function spotOf(cell) { var v = String(cell || '').trim(); return v.charAt(0) === '?' ? v.slice(1).trim() : v; }
 function lc(s) { return String(s || '').toLowerCase(); }
@@ -316,10 +318,11 @@ var NOCELL = { w: false, s: '', a: false, off: false, n: '', u: false };
 
 /** The crew sheet's HTML (see crewSheet_ in Code.gs). title = the page's own heading, so a team's name comes from wherever the app gets it. */
 function crewSheetHtml(c, title, printed) {
-  function time(p) { return esc(p.report); }
+  function tbd(t) { return String(t == null ? '' : t).trim() || 'TBD'; }   // a time not out yet
+  function time(p) { return esc(tbd(p.report)); }
   function nameCell(p) { return esc(p.name) + (p.asked ? ' <i>(asked, not confirmed)</i>' : '') + (p.note ? ' <span style="color:#444">(' + esc(p.note) + ')</span>' : '') + (p.phone ? ' <span style="color:#444">' + esc(p.phone) + '</span>' : ''); }
   var html = '<div class="sh-top"><div><div style="font-size:10px">' + esc(title) + ' &middot; Crew sheet</div><h2>' + esc(c.label) +
-    (c.promo ? ' &middot; ' + esc(c.promo) : '') + '</h2><div>First pitch ' + esc(c.pitch) + ' &middot; Staff report ' + esc(c.report) + '</div></div>' +
+    (c.promo ? ' &middot; ' + esc(c.promo) : '') + '</h2><div>First pitch ' + esc(tbd(c.pitch)) + ' &middot; Staff report ' + esc(tbd(c.report)) + '</div></div>' +
     '<div class="sh-sum"><b>' + (c.open ? c.open + ' open of ' + c.seats : 'All ' + c.seats + ' filled') + '</b><br>' +
     (c.unsold.length ? 'Decks not sold: ' + esc(c.unsold.join(', ')) : 'All party decks sold') + '</div></div><div class="sh-cols">';
   c.areas.forEach(function (a) {
@@ -329,7 +332,7 @@ function crewSheetHtml(c, title, printed) {
       for (var k = 0; k < s.open; k++) rows.push({ open: true });
       rows.forEach(function (r, k) {
         html += '<tr class="' + (r.open ? 'open' : '') + (k ? ' cont' : '') + '"><td class="ck"><span class="box"></span></td><td class="st">' + (k ? '' : esc(s.name)) + '</td>' +
-          '<td class="nm">' + (r.open ? 'OPEN ____________' : nameCell(r.p)) + '</td><td class="rl">' + esc(s.role) + '</td><td class="tm">' + (r.open ? esc(c.report) : time(r.p)) + '</td></tr>';
+          '<td class="nm">' + (r.open ? 'OPEN ____________' : nameCell(r.p)) + '</td><td class="rl">' + esc(s.role) + '</td><td class="tm">' + (r.open ? esc(tbd(c.report)) : time(r.p)) + '</td></tr>';
       });
     });
     html += '</table></div>';
@@ -418,7 +421,7 @@ if (MODE === 'admin') (function () {
   function renderGame() {
     $('gameSel').value = G;
     var g = D.games[G];
-    $('gInfo').innerHTML = '<b>' + esc(g.label) + '</b> &middot; First pitch ' + esc(g.pitch) + ' &middot; Staff report ' + esc(g.report);
+    $('gInfo').innerHTML = '<b>' + esc(g.label) + '</b> &middot; First pitch ' + esc(tbd(g.pitch)) + ' &middot; Staff report ' + esc(tbd(g.report));
     $('gPromo').textContent = g.promo;
     var need = neededSpots(), seats = 0, filled = 0;
     need.forEach(function (s) { seats += s.need; filled += Math.min(s.need, whoIn(s.name).length); });
@@ -485,7 +488,7 @@ if (MODE === 'admin') (function () {
 
   function msgFor(i, spot) {
     var g = D.games[G];
-    return 'Hi ' + firstName(D.staff[i].name) + ', can you work ' + spot + atGame(g.label) + '? Report at ' + g.report + '. Thanks!' + signed();
+    return 'Hi ' + firstName(D.staff[i].name) + ', can you work ' + spot + atGame(g.label) + '? ' + (String(g.report || '').trim() ? 'Report at ' + g.report + '.' : 'Report time to follow.') + ' Thanks!' + signed();
   }
 
   // People who haven't said whether they can work this game (everyone, for a makeup game just added):
@@ -520,7 +523,7 @@ if (MODE === 'admin') (function () {
   function pickFor(spot, note) {
     call('apiCandidates', PIN, G, spot).then(function (list) {
       var g = D.games[G];
-      var html = '<h2>Who can cover ' + esc(spot) + '?</h2><div class="muted small">' + esc(g.label + ' · report ' + g.report) + (note ? ' · ' + esc(note) : '') + '</div>';
+      var html = '<h2>Who can cover ' + esc(spot) + '?</h2><div class="muted small">' + esc(g.label + ' · report ' + tbd(g.report)) + (note ? ' · ' + esc(note) : '') + '</div>';
       if (!list.length) html += '<p>Nobody is free. Everyone who can work it is unavailable, already placed, or has it as a no-go spot.</p><div id="mMoves" class="muted small">Looking for someone who could move over&hellip;</div>';
       // A person turns blue (asked) only once a text to them could actually open, or when you say you asked them.
       html += list.map(function (c) {
@@ -791,14 +794,14 @@ if (MODE === 'staff') (function () {
       var where = (g.cell && g.cell.s) || (g.cell ? 'Spot to be set' : spotOf(g.shift));
       return '<div class="shift"><b>' + esc(when(g)) + '</b> &middot; ' + esc(where) + (g.cell && g.cell.n ? ' <span class="muted small">(' + esc(g.cell.n) + ')</span>' : '') +
         (asked ? ' <span class="badge" style="background:var(--s-blue);color:var(--s-blue-ink)">' + esc(TEAM.manager ? TEAM.manager + ' asked you' : 'You were asked') + ', please reply</span>' : '') +
-        '<div class="muted small">Report ' + esc(g.report) + ' · First pitch ' + esc(g.pitch) + ' · ' + esc(g.promo) + '</div></div>';
+        '<div class="muted small">Report ' + esc(tbd(g.report)) + ' · First pitch ' + esc(tbd(g.pitch)) + ' · ' + esc(g.promo) + '</div></div>';
     }).join('') : '<span class="muted small">No shifts yet. ' + esc(TEAM.manager || 'Your manager') + ' posts the schedule after everyone sends availability.</span>';
     // Three states: Y, N, and blank (never answered). Blank is not the same as "can't".
     $('sGames').innerHTML = ME.games.map(function (g, k) {
       var c = g.avail === 'Y' ? 'y' : (g.avail === 'N' ? 'n' : 'q');
       var st = g.avail === 'Y' ? 'Can work' : (g.avail === 'N' ? 'Can\'t' : 'Not answered');
       var onIt = g.avail === 'N' && g.cell && g.cell.w;   // "can't" on a game they're scheduled for doesn't take them off it
-      return '<button class="gchip ' + c + '" data-k="' + k + '"><span><b>' + esc(when(g)) + '</b> <span class="small">' + esc(g.pitch) + '</span><br><span class="small muted">' + esc(g.promo) + '</span>' +
+      return '<button class="gchip ' + c + '" data-k="' + k + '"><span><b>' + esc(when(g)) + '</b> <span class="small">' + esc(tbd(g.pitch)) + '</span><br><span class="small muted">' + esc(g.promo) + '</span>' +
         (onIt ? '<br><span class="small err">You are on the schedule for this game. This doesn\'t take you off it: text ' + esc(TEAM.manager || 'your manager') + '.</span>' : '') +
         '</span><span class="st">' + st + '</span></button>';
     }).join('');
