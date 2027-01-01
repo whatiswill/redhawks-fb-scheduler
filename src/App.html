@@ -259,6 +259,9 @@ if (MODE === 'admin') (function () {
   var PIN = store('rh_pin') || '';
   var D = null, G = 0, VIEW = 'game';
   function cellOf(i, g) { return (D && D.cells && D.cells[i] && D.cells[i][g]) || NOCELL; }
+  // Sent with every change: who and which game this page means, so the server refuses the change if the
+  // Staff tab or the game list moved since the page loaded, instead of writing on someone else.
+  function who(i, noGame) { return { name: i == null ? null : D.staff[i].name, label: noGame || !D.games[G] ? null : D.games[G].label }; }
 
   function signIn(pin) {
     return call('apiLoad', pin).then(function (d) {
@@ -294,8 +297,8 @@ if (MODE === 'admin') (function () {
   $('gameSel').onchange = function () { G = Number(this.value); renderGame(); };
   $('prevG').onclick = function () { if (G > 0) { G--; renderGame(); } };
   $('nextG').onclick = function () { if (G < D.games.length - 1) { G++; renderGame(); } };
-  $('fillG').onclick = function () { call('apiAutoFill', PIN, G).then(apply); };
-  $('clearG').onclick = function () { if (confirm('Clear every shift for ' + D.games[G].label + '? Party decks stay.')) call('apiClearGame', PIN, G).then(apply); };
+  $('fillG').onclick = function () { call('apiAutoFill', PIN, G, who(null)).then(apply); };
+  $('clearG').onclick = function () { if (confirm('Clear every shift for ' + D.games[G].label + '? Party decks stay.')) call('apiClearGame', PIN, G, who(null)).then(apply); };
 
   function deckSold(spot) { var row = D.decks[lc(spot.name)]; return row && String(row[G] || '').trim(); }
   function neededSpots() { return D.spots.filter(function (s) { return !s.deck || deckSold(s); }); }
@@ -325,14 +328,14 @@ if (MODE === 'admin') (function () {
     $('decks').querySelectorAll('button').forEach(function (b) {
       b.onclick = function () {
         if (b.dataset.act === 'sell') {
-          var who = prompt('Who bought ' + b.dataset.deck + '? (group name)', 'Group');
-          if (who) call('apiSetDeck', PIN, b.dataset.deck, G, who).then(apply).then(function () {
-            if (confirm(b.dataset.deck + ' is sold. Fill its pourers now? Only this deck is filled.')) call('apiFillSpot', PIN, G, b.dataset.deck).then(apply).then(function (d) {
+          var group = prompt('Who bought ' + b.dataset.deck + '? (group name)', 'Group');
+          if (group) call('apiSetDeck', PIN, b.dataset.deck, G, group, who(null)).then(apply).then(function () {
+            if (confirm(b.dataset.deck + ' is sold. Fill its pourers now? Only this deck is filled.')) call('apiFillSpot', PIN, G, b.dataset.deck, who(null)).then(apply).then(function (d) {
               if (d && d.stillOpen) pickFor(b.dataset.deck, 'deck just sold');
             });
           });
         } else if (confirm('Mark ' + b.dataset.deck + ' as not sold? Anyone scheduled there stays until you move them.')) {
-          call('apiSetDeck', PIN, b.dataset.deck, G, '').then(apply);
+          call('apiSetDeck', PIN, b.dataset.deck, G, '', who(null)).then(apply);
         }
       };
     });
@@ -389,7 +392,7 @@ if (MODE === 'admin') (function () {
       html += '<div class="row" style="margin-top:12px"><button class="btn grow" id="mClose">Close</button></div>';
       openModal(html);
       $('mClose').onclick = closeModal;
-      function markAsked(i) { closeModal(); call('apiSetCell', PIN, i, G, '? ' + spot).then(apply); }
+      function markAsked(i) { closeModal(); call('apiSetCell', PIN, i, G, '? ' + spot, who(i)).then(apply); }
       var byIdx = {}; list.forEach(function (c) { byIdx[c.idx] = c; });
       $('modal').querySelectorAll('[data-text]').forEach(function (b) {
         b.addEventListener('click', function () {
@@ -413,7 +416,7 @@ if (MODE === 'admin') (function () {
       }
       wireAsk($('modal'));
       $('modal').querySelectorAll('[data-put]').forEach(function (b) {
-        b.onclick = function () { closeModal(); call('apiSetCell', PIN, Number(b.dataset.put), G, spot).then(apply); };
+        b.onclick = function () { closeModal(); call('apiSetCell', PIN, Number(b.dataset.put), G, spot, who(Number(b.dataset.put))).then(apply); };
       });
       if (!list.length) showMoves(spot);
     });
@@ -438,7 +441,7 @@ if (MODE === 'admin') (function () {
           var name = D.staff[Number(b.dataset.move)].name;
           if (!confirm('Move ' + name + ' from ' + b.dataset.from + ' to ' + spot + '?')) return;
           closeModal();
-          call('apiMove', PIN, Number(b.dataset.move), G, spot).then(apply).then(function (d) {
+          call('apiMove', PIN, Number(b.dataset.move), G, spot, who(Number(b.dataset.move))).then(apply).then(function (d) {
             if (d && d.movedFrom && D.spots.some(function (s) { return lc(s.name) === lc(d.movedFrom); }) &&
                 neededSpots().some(function (s) { return lc(s.name) === lc(d.movedFrom) && whoIn(s.name).length < s.need; })) {
               pickFor(d.movedFrom, name + ' moved to ' + spot);
@@ -474,10 +477,10 @@ if (MODE === 'admin') (function () {
     $('modal').querySelectorAll('[data-a]').forEach(function (b) {
       b.onclick = function () {
         var a = b.dataset.a;
-        if (a === 'confirm') { closeModal(); call('apiSetCell', PIN, i, G, spot).then(apply); }
-        if (a === 'remove') { closeModal(); call('apiSetCell', PIN, i, G, '').then(apply); }
-        if (a === 'off') { closeModal(); call('apiSetCell', PIN, i, G, 'OFF').then(apply); }
-        if (a === 'place') { var s = $('mSpot').value; if (!s) return; closeModal(); call('apiSetCell', PIN, i, G, s).then(apply); }
+        if (a === 'confirm') { closeModal(); call('apiSetCell', PIN, i, G, spot, who(i)).then(apply); }
+        if (a === 'remove') { closeModal(); call('apiSetCell', PIN, i, G, '', who(i)).then(apply); }
+        if (a === 'off') { closeModal(); call('apiSetCell', PIN, i, G, 'OFF', who(i)).then(apply); }
+        if (a === 'place') { var s = $('mSpot').value; if (!s) return; closeModal(); call('apiSetCell', PIN, i, G, s, who(i)).then(apply); }
         if (a === 'drop') dropReason(i);
       };
     });
@@ -495,13 +498,13 @@ if (MODE === 'admin') (function () {
     $('modal').querySelectorAll('[data-r]').forEach(function (b) {
       b.onclick = function () {
         closeModal();
-        call('apiDrop', PIN, i, G, b.dataset.r).then(apply).then(function (d) { pickFor(d.droppedSpot, p.name + ': ' + lc(b.dataset.r)); });
+        call('apiDrop', PIN, i, G, b.dataset.r, who(i)).then(apply).then(function (d) { if (d.droppedSpot) pickFor(d.droppedSpot, p.name + ': ' + lc(b.dataset.r)); });
       };
     });
   }
 
   /* ---- season grid ---- */
-  $('fillAll').onclick = function () { if (confirm('Fill every open spot in every game? Shifts you already set stay as they are.')) call('apiAutoFill', PIN, 'all').then(apply); };
+  $('fillAll').onclick = function () { if (confirm('Fill every open spot in every game? Shifts you already set stay as they are.')) call('apiAutoFill', PIN, 'all', who(null, true)).then(apply); };
   function cls(i, g) {
     var c = String(D.grid[i][g] || '').trim(), pc = cellOf(i, g);
     if (pc.a) return 'blue';
@@ -562,8 +565,14 @@ if (MODE === 'admin') (function () {
       '<div class="row"><button class="btn grow" id="mClose">Cancel</button><button class="btn primary grow" id="eSave">Save</button></div></div>');
     $('mClose').onclick = closeModal;
     $('eSave').onclick = function () {
-      var f = { home: $('eHome').value, locked: $('eLocked').checked, roles: $('eRoles').value, wont: $('eWont').value, prefers: $('ePref').value, phone: $('ePhone').value, former: $('eFormer').checked };
-      closeModal(); call('apiSaveStaff', PIN, i, f).then(apply).then(function (d) {
+      // Send only what was changed here, so the save can't undo a no-go spot the person saved from their
+      // phone (or anything typed in the sheet) while this box was open.
+      var now = { home: $('eHome').value, locked: $('eLocked').checked, roles: $('eRoles').value, wont: $('eWont').value, prefers: $('ePref').value, phone: $('ePhone').value, former: $('eFormer').checked };
+      var was = { home: p.home || '', locked: !!p.locked, roles: p.roles.join(', '), wont: p.wont.join(', '), prefers: p.prefers.join(', '), phone: p.phone || '', former: !!p.former };
+      var f = {}; Object.keys(now).forEach(function (k) { if (now[k] !== was[k]) f[k] = now[k]; });
+      closeModal();
+      if (!Object.keys(f).length) { toast('Nothing changed'); return; }
+      call('apiSaveStaff', PIN, i, f, who(i, true)).then(apply).then(function (d) {
         if (d.warnings && d.warnings.length) {
           openModal('<h2>Saved, but check this</h2><ul>' + d.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') +
             '</ul><div class="row"><button class="btn grow" id="mClose">OK</button></div>');

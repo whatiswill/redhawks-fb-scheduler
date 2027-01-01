@@ -41,6 +41,13 @@ check(C.weekday_('Fri 5/7/2027') === 'Fri', 'weekday_ Fri 5/7/2027 gave ' + C.we
 check(C.weekday_('Tue 5/5/2026') === 'Tue', 'weekday_ Tue 5/5/2026 gave ' + C.weekday_('Tue 5/5/2026'));
 check(C.weekday_('May 7') === '', 'weekday_ should be blank for dates it cannot read');
 
+var cache = {}, locks = 0;
+sandbox.CacheService = { getScriptCache: function () { return {
+  get: function (k) { return cache[k] ? cache[k].v : null; },
+  put: function (k, v, secs) { cache[k] = { v: v, secs: secs }; },
+  remove: function (k) { delete cache[k]; } }; } };
+sandbox.LockService = { getScriptLock: function () { return { waitLock: function () { locks++; }, releaseLock: function () {} }; } };
+
 // Manager PIN: no default. Until Will sets one, nothing opens, not even the old default.
 var props = {};
 sandbox.PropertiesService = { getScriptProperties: function () { return { getProperty: function (k) { return props[k] || null; } }; } };
@@ -50,13 +57,24 @@ check(/closed until a PIN is set/.test(pinErr('')), 'a blank PIN opened the mana
 props.ADMIN_PIN = '4821';
 check(pinErr('4821') === '', 'the PIN Will set was refused');
 check(pinErr('redhawks') === 'Wrong PIN.', 'redhawks still works after a PIN is set');
+// Wrong-PIN limit: anyone with the link can try PINs, and the manager screens show every phone number.
+cache = {};
+for (var w = 0; w < 9; w++) pinErr('00' + w);
+check(pinErr('4821') === '' && !cache['tries:manager-pin'], 'the right PIN should work and clear wrong tries before the limit');
+for (w = 0; w < 10; w++) pinErr('00' + w);
+check(/closed for 15 minutes/.test(pinErr('4821')), 'after 10 wrong PINs even the right one should wait: ' + pinErr('4821'));
+check(cache['tries:manager-pin'].secs === 900, 'PIN lock should last 15 minutes');
+cache = {};
+// Every count happens inside the lock, so tries sent at the same moment can't all read the same count.
+var before = locks; pinErr('0000');
+check(locks === before + 1, 'a wrong PIN should be counted inside the lock');
+before = locks; pinErr('4821');
+check(locks === before + 1, 'right PIN after a wrong one should clear the count inside the lock');
+before = locks; pinErr('4821');
+check(locks === before, 'the everyday right PIN should not wait on the lock');
+cache = {};
 
 // Staff code: 5 wrong tries, then a 15-minute wait, even for the right code.
-var cache = {};
-sandbox.CacheService = { getScriptCache: function () { return {
-  get: function (k) { return cache[k] ? cache[k].v : null; },
-  put: function (k, v, secs) { cache[k] = { v: v, secs: secs }; },
-  remove: function (k) { delete cache[k]; } }; } };
 var sm = { staff: [{ name: 'Pat Example', phone: '701-555-0142' }, { name: 'No Phone' }] };
 function staffErr(name, code) { try { C.findStaff_(sm, name, code); return ''; } catch (e) { return e.message; } }
 check(staffErr('Pat Example', '0142') === '', 'right code refused');
