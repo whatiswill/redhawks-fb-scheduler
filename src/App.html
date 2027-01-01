@@ -84,6 +84,10 @@
   .gchip.q .st { color: var(--s-yellow-ink); }
   .gchip.n .st { color: var(--s-red-ink); }
   header.top.staffhead { position: static; }            /* staff page: don't pin the title, small screens need the room */
+  .month { font-size: 15px; margin: 12px 0 2px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .month:first-child { margin-top: 0; }
+  .month span { font-weight: 400; color: var(--muted); font-size: 13px; }
+  #sDraft { border-color: var(--s-blue-ink); background: var(--s-blue); color: var(--s-blue-ink); }
   .lbl { font-size: 14px; font-weight: 600; margin-bottom: -6px; }
   #sMain .chip { padding: 9px 12px; }
   #sOut, #sAll, #sNone { min-height: 44px; }
@@ -251,6 +255,7 @@
       <div class="row"><h2 class="grow" style="margin:0" id="sHello"></h2><button class="btn" id="sOut">Not you?</button></div>
       <div class="muted small" id="sHome"></div>
     </div>
+    <div id="sDraft" class="card hide" role="status"></div>
     <div class="card"><h3>My shifts</h3><div id="sShifts"></div></div>
     <div class="card">
       <h3>Which home games can you work?</h3>
@@ -797,7 +802,7 @@ if (MODE === 'staff') (function () {
     $('sGo').disabled = true;
     call('apiStaffMe', n, c).then(function (me) {
       $('sGo').disabled = false; $('sErr').textContent = '';
-      NAME = n; CODE = c; store('rh_name', n); store('rh_code', c); ME = me; DIRTY = false; remember();
+      NAME = n; CODE = c; store('rh_name', n); store('rh_code', c); ME = me; DIRTY = false; remember(); offerDraft();
       $('toast').style.display = 'none';   // an earlier "wrong code" message shouldn't hang over the page
       $('sLogin').classList.add('hide'); $('sMain').classList.remove('hide'); draw();
     }, function (e) {
@@ -808,13 +813,45 @@ if (MODE === 'staff') (function () {
   }
   $('sOut').onclick = function () {
     if (DIRTY && !confirm('You have changes that are not saved. Leave anyway?')) return;
-    DIRTY = false; store('rh_name', null); store('rh_code', null); location.reload();
+    DIRTY = false; store(draftKey(), null); store('rh_name', null); store('rh_code', null); location.reload();
   };
   window.addEventListener('beforeunload', function (e) { if (DIRTY) { e.preventDefault(); e.returnValue = ''; } });
   // What the sheet held when the page loaded. Saving sends only what differs from it.
   var ORIG = null;
   function remember() { ORIG = { avail: ME.games.map(function (g) { return g.avail; }), wont: ME.wont.slice().sort().join('|'), prefers: ME.prefers.slice().sort().join('|') }; }
-  function changed() { DIRTY = true; if (!SAVING) SAVE_NOTE = ''; draw(); }
+  function changed() { DIRTY = true; if (!SAVING) SAVE_NOTE = ''; keepDraft(); draw(); }
+
+  // Unsaved taps are also kept on this phone (iPhones close a page without warning). Next time the
+  // page opens they are offered back, but only for games that still show in the sheet what they showed
+  // when the taps were made: nothing older ever goes over an answer saved since. Saving still needs the button.
+  function draftKey() { return 'rh_draft:' + lc(NAME); }
+  function keepDraft() {
+    if (!ME || !ORIG) return;
+    var d = { at: Date.now(), games: [] };
+    ME.games.forEach(function (g, k) { if (g.avail !== ORIG.avail[k] && (g.avail === 'Y' || g.avail === 'N')) d.games.push({ label: g.label, avail: g.avail, from: ORIG.avail[k] || '' }); });
+    ['wont', 'prefers'].forEach(function (key) { var now = ME[key].slice().sort().join('|'); if (now !== ORIG[key]) d[key] = { list: ME[key].slice(), from: ORIG[key] }; });
+    store(draftKey(), d.games.length || d.wont || d.prefers ? JSON.stringify(d) : null);
+  }
+  function offerDraft() {
+    var d = null; try { d = JSON.parse(store(draftKey()) || 'null'); } catch (e) {}
+    var box = $('sDraft'); box.classList.add('hide');
+    if (!d) return;
+    var byLabel = {}; ME.games.forEach(function (g, k) { byLabel[g.label] = k; });
+    var games = (d.games || []).filter(function (x) { var k = byLabel[x.label]; return k != null && (ORIG.avail[k] || '') === x.from && ORIG.avail[k] !== x.avail; });
+    var lists = ['wont', 'prefers'].filter(function (key) { return d[key] && d[key].from === ORIG[key] && d[key].list.slice().sort().join('|') !== ORIG[key]; });
+    if (!games.length && !lists.length) { store(draftKey(), null); return; }
+    var n = games.length, what = n ? n + ' game' + (n > 1 ? 's' : '') : 'your spot choices';
+    if (n && lists.length) what += ' and your spot choices';
+    box.innerHTML = '<b>You didn\'t save last time.</b> ' + esc(what) + ' from ' + esc(new Date(d.at).toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })) +
+      ' can be put back.<div class="row" style="margin-top:8px"><button class="btn primary" id="sDraftUse">Put them back</button><button class="btn" id="sDraftNo">No thanks</button></div>';
+    box.classList.remove('hide');
+    $('sDraftUse').onclick = function () {
+      games.forEach(function (x) { ME.games[byLabel[x.label]].avail = x.avail; });
+      lists.forEach(function (key) { ME[key] = d[key].list.map(lc); });
+      box.classList.add('hide'); changed(); toast('Put back. Tap Save to keep them.');
+    };
+    $('sDraftNo').onclick = function () { store(draftKey(), null); box.classList.add('hide'); };
+  }
   function when(g) { return (g.day ? g.day + ' ' : '') + g.label; }
   // draw() rebuilds the lists, which would drop the keyboard or screen reader focus to the top of the
   // page after every tap. Put it back on the same game or spot.
@@ -838,11 +875,19 @@ if (MODE === 'staff') (function () {
         '<div class="muted small">Report ' + esc(tbd(g.report)) + ' · First pitch ' + esc(tbd(g.pitch)) + ' · ' + esc(g.promo) + '</div></div>';
     }).join('') : '<span class="muted small">No shifts yet. ' + esc(TEAM.manager || 'Your manager') + ' posts the schedule after everyone sends availability.</span>';
     // Three states: Y, N, and blank (never answered). Blank is not the same as "can't".
+    var MONTHS = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    function monthOf(g) { var m = String(g.label).match(/(\d{1,2})\/\d{1,2}/); return m ? +m[1] : 0; }
+    var perMonth = {};
+    ME.games.forEach(function (g) { var mo = monthOf(g), t = perMonth[mo] = perMonth[mo] || { n: 0, done: 0 }; t.n++; if (g.avail === 'Y' || g.avail === 'N') t.done++; });
+    var lastMonth = -1;
     $('sGames').innerHTML = ME.games.map(function (g, k) {
+      var mo = monthOf(g), head = '';
+      if (mo && mo !== lastMonth) { var t = perMonth[mo]; head = '<h4 class="month">' + MONTHS[mo] + ' <span>' + (t.done === t.n ? 'all ' + t.n + ' answered' : t.done + ' of ' + t.n + ' answered') + '</span></h4>'; }
+      lastMonth = mo;
       var c = g.avail === 'Y' ? 'y' : (g.avail === 'N' ? 'n' : 'q');
       var st = g.avail === 'Y' ? 'Can work' : (g.avail === 'N' ? 'Can\'t' : 'Not answered');
       var onIt = g.avail === 'N' && g.cell && g.cell.w;   // "can't" on a game they're scheduled for doesn't take them off it
-      return '<button class="gchip ' + c + '" data-k="' + k + '"><span><b>' + esc(when(g)) + '</b> <span class="small">' + esc(tbd(g.pitch)) + '</span><br><span class="small muted">' + esc(g.promo) + '</span>' +
+      return head + '<button class="gchip ' + c + '" data-k="' + k + '"><span><b>' + esc(when(g)) + '</b> <span class="small">' + esc(tbd(g.pitch)) + '</span><br><span class="small muted">' + esc(g.promo) + '</span>' +
         (onIt ? '<br><span class="small err">You are on the schedule for this game. This doesn\'t take you off it: text ' + esc(TEAM.manager || 'your manager') + '.</span>' : '') +
         '</span><span class="st">' + st + '</span></button>';
     }).join('');
@@ -866,7 +911,10 @@ if (MODE === 'staff') (function () {
     });
   }
   $('sAll').onclick = function () { ME.games.forEach(function (g) { g.avail = 'Y'; }); changed(); };
-  $('sNone').onclick = function () { ME.games.forEach(function (g) { g.avail = 'N'; }); changed(); };
+  $('sNone').onclick = function () {
+    if (!confirm('Mark all ' + ME.games.length + ' games as "Can\'t"? You can still change any of them before you save.')) return;
+    ME.games.forEach(function (g) { g.avail = 'N'; }); changed();
+  };
   // Saving. Right after the first invitation text, dozens of people save at once and the app can answer
   // "busy". The page then tries again by itself, with a growing, random wait so phones don't all come
   // back at the same moment, and keeps everything the person picked. A retry is safe: the server writes
@@ -905,7 +953,7 @@ if (MODE === 'staff') (function () {
       var later = false;                                 // put back taps made while saving, as unsaved changes
       mine.games.forEach(function (g, k) { if (g.avail !== sent.avail[k] && ME.games[k] && ME.games[k].label === g.label) { ME.games[k].avail = g.avail; later = true; } });
       ['wont', 'prefers'].forEach(function (key) { if (mine[key].slice().sort().join('|') !== sent[key]) { ME[key] = mine[key].slice(); later = true; } });
-      SAVING = false; DIRTY = later; SAVE_NOTE = '';
+      SAVING = false; DIRTY = later; SAVE_NOTE = ''; keepDraft();
       SAVED_AT = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       draw();
       var still = games.filter(function (c) { var g = ME.games[c.g]; return c.avail === 'N' && g && g.cell && g.cell.w; }).map(function (c) { return when(ME.games[c.g]); });
