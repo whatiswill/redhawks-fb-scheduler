@@ -42,6 +42,36 @@ Rows on Schedule, Availability and Staff line up by position. Add new people at 
 
 **Typos on the Staff tab:** Home spot, Won't work and Prefers must be spelled like a name on the Spots tab, and Can work like a "Role needed" on the Spots tab. A typo there used to fail silently (the person was just never placed, or their no-go was ignored). **Check for problems** now lists each one at the top with the closest real name, for example `home spot "Leine Lodge" is not on the Spots tab... Did you mean "Leines"?`. Saving a person on the app's Staff screen shows the same warnings for that person.
 
+## Setting up another team (no code changes)
+
+Nothing about the RedHawks is written into the code any more except as the fallback: names, color, who staff should ask, time zone and layout come from an optional **Settings** tab. The RedHawks sheet has no Settings tab, so it keeps the RedHawks values and looks and works exactly as before.
+
+For a new team, starting from a blank Google Sheet:
+
+1. Paste `Code.gs` and `App.html` into **Extensions > Apps Script** as in the one-time setup above (the file and the web app steps are the same). Reload the sheet; a **Scheduler** menu appears.
+2. Choose **Scheduler > Set up this sheet for a new team**. It adds four tabs with their headings: **Settings**, **Staff**, **Spots**, **Games**.
+3. Fill in **Settings**:
+
+| Setting | What it does | Blank means |
+|---|---|---|
+| Team name | Titles ("Lakeport Herons F&B Scheduler") and the ready-made texts ("at the Lakeport Herons game") | no team name in titles or texts |
+| App name | Title of the manager screens | team name + "F&B Scheduler" |
+| Staff page title | Title of the staff phone page and the availability form | team name + "Food & Beverage" |
+| Sheet menu name | This menu's name (reload the sheet after changing it) | team name + "Scheduler" |
+| Manager first name | "Ask Casey to add you", and signs the texts | "your manager", texts unsigned |
+| Main color | Top bar and main buttons, a hex code like `#12627a` | RedHawks red |
+| Time zone | Like `America/New_York`: call-out log times, "today" | the sheet's own time zone (File > Settings) |
+| Staff report (minutes before first pitch) | Fills in report times left blank on Games, like `120` | type report times on Games |
+| Party deck rows on Schedule | How many party deck rows Schedule has, 1 to 12. Set it before step 5: it decides which row the staff list starts on (3 rows = staff from row 11, 4 rows = from row 12) | 3 |
+
+4. Fill in **Spots** (one row per stand; type `Party deck` under When for decks), **Staff** (one row per person) and **Games** (Date like `Fri 5/7/2027`, First pitch, Staff report, Opponent / promotion).
+5. Run **Set up this sheet for a new team** again. It builds **Schedule** (dates across the top, one party deck row per deck, open spots, one row per person) and **Availability**. If Spots lists more party decks than the Settings row allows, it says so and builds nothing until you raise the number.
+6. Set an admin PIN, publish the web app and share the staff link, as above.
+
+The setup only ever adds tabs that are missing; it never changes a tab that's already there. Run on the RedHawks sheet, it adds only a Settings tab filled with the RedHawks values, which changes nothing.
+
+Still the same for every team: the column layout of each tab, the colors of the Schedule tab itself (set them with Format > Conditional formatting if you want them), and the built-in RedHawks shorthand for cells (`Leine Lodge`, `UND`...). Another team teaches the app its own short forms in column F ("Also called") on Spots.
+
 ## Starting a new season
 
 Schedule and Availability line up with Games by position: column D is the first game on Games, column E the second, and so on. If you paste next year's games over this year's, every old mark slides onto a different date. So do it in one step:
@@ -58,6 +88,14 @@ What it does, in this order:
 - Adds a line to a **Past seasons** tab with a link to the saved copy, and removes the New games tab.
 
 Staff and Spots are not touched: names, home spots, locked stands, no-gos, preferences and phones carry over. This only runs from the sheet menu, never from the web app or the staff link.
+
+## Paper backup for game day
+If the app or the ballpark's internet goes down, you still need the crew list. On **Game day**, pick the game and tap **Crew sheet to print**, then **Print or save as PDF**. Do it the day before (and again if you make late changes; the sheet says when it was printed).
+
+- One letter page for a normal game: each stand, who works it, role, report time, and a blank line for each open spot. A time written in a cell ("Start 7:30") shows as that person's report time.
+- A box to check as each person arrives. People asked but not confirmed are marked. People working a spot that isn't on the Spots tab (or an unsold deck) are listed under "Also working".
+- Phone numbers are left off, because the paper sits at the stands. Tick **Add phone numbers** for a copy a lead keeps; it says to shred it after the game.
+- Saving as a PDF on your phone works too (Print, then share or save the PDF), so the list is there with no signal.
 
 ## What you can type in a Schedule cell
 

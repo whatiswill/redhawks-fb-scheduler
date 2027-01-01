@@ -1,7 +1,7 @@
 /**
- * RedHawks F&B Scheduler
+ * RedHawks F&B Scheduler (works for any team: see "team settings" below)
  * Paste this whole file into Extensions > Apps Script, save, then reload the sheet.
- * A "RedHawks Scheduler" menu appears next to Help.
+ * A "RedHawks Scheduler" menu appears next to Help (its name comes from the Settings tab, if there is one).
  *
  * Tabs it expects (rows line up by position):
  *   Staff        row 2+ : Name | Group | Home spot | Locked to home spot | Can work | Won't work | Prefers | Phone | Email | Notes | Former staff
@@ -10,6 +10,8 @@
  *   Availability row 2+ : one row per Staff row, game columns start at D, Y or N
  *   Schedule     rows 6-8 party decks (type the group name when a deck sells), row 9 open spots,
  *                row 11+ one row per Staff row, game columns start at D
+ *                (with a different number of party deck rows on Settings, the rows below them move)
+ *   Settings     optional, row 2+ : Setting | Value | What it does (see TEAM_SETTINGS)
  */
 
 var CFG = {
@@ -23,8 +25,116 @@ var CFG = {
   STAFF_FORMER_COL: 11    // column K on Staff: "Yes" = left the team. Kept for the record, never scheduled.
 };
 
+/* ---------- team settings ----------
+ * Everything that makes this the RedHawks' app (names on screen, color, who staff should ask,
+ * time zone, report time, how many party deck rows) comes from here, so another team can use
+ * the same code without editing it.
+ *
+ * A "Settings" tab (Setting | Value | What it does, from row 2) sets them. With NO Settings tab the
+ * RedHawks values below are used, so the RedHawks sheet keeps working exactly as before.
+ * With a Settings tab, a blank value means the plain default (no team name, no manager name).
+ * "Set up this sheet for a new team" on the sheet menu makes the Settings tab and the other tabs.
+ */
+var SETTINGS_TAB = 'Settings';
+var TEAM_SETTINGS = [
+  // [key, name on the Settings tab, RedHawks value (used when there is no Settings tab), what it does]
+  ['team', 'Team name', 'RedHawks', 'Short team name, like Lakeport Herons. Used in titles and in the ready-made texts to staff ("at the Lakeport Herons game").'],
+  ['appName', 'App name', '', 'Title of the manager screens. Blank: team name + " F&B Scheduler".'],
+  ['staffTitle', 'Staff page title', '', 'Title of the staff phone page and the availability form. Blank: team name + " Food & Beverage".'],
+  ['menuName', 'Sheet menu name', '', 'Name of this menu in the sheet. Blank: team name + " Scheduler". Reload the sheet after changing it.'],
+  ['manager', 'Manager first name', 'Will', 'Who staff should ask or text ("Ask Casey to add you"). Signs the ready-made texts. Blank: "your manager", texts unsigned.'],
+  ['color', 'Main color', '#b3112b', 'Color of the top bar and main buttons, as a hex code like #12627a.'],
+  ['timeZone', 'Time zone', '', 'Like America/Chicago or America/New_York. Blank: the sheet\'s own time zone (File > Settings).'],
+  ['reportMinutes', 'Staff report (minutes before first pitch)', '', 'Fills in the report time when a game\'s Staff report cell is blank, like 120. Blank: type report times on Games.'],
+  ['deckRows', 'Party deck rows on Schedule', '3', 'How many party deck rows the Schedule tab has (1 to 12). Set it BEFORE running setup: it decides which row the staff list starts on.']
+];
+var TEAM_COLOR_DEFAULT = '#b3112b', TEAM_DECK_ROWS_DEFAULT = 3;
+var TEAM_ = null;   // settings for this run, read once per spreadsheet
+
+/** Settings from the sheet's Settings tab (or the RedHawks values when it has none). Also sets the Schedule rows in CFG. */
+function team_(ss) {
+  ss = ss || SpreadsheetApp.getActive();
+  var key = ss && ss.getId ? ss.getId() : ss;   // Apps Script hands out a new object each call: compare ids
+  if (TEAM_ && TEAM_.key === key) return TEAM_;
+  var sh = ss && ss.getSheetByName ? ss.getSheetByName(SETTINGS_TAB) : null;
+  var raw = {};
+  if (sh) {
+    var last = lastRowIn_(sh, 1);
+    var rows = last >= 2 ? sh.getRange(2, 1, last - 1, 2).getDisplayValues() : [];
+    var byName = {};
+    rows.forEach(function (r) { byName[String(r[0]).trim().toLowerCase()] = String(r[1]).trim(); });
+    TEAM_SETTINGS.forEach(function (s) { raw[s[0]] = byName[s[1].toLowerCase()] || ''; });
+  } else {
+    TEAM_SETTINGS.forEach(function (s) { raw[s[0]] = s[2]; });
+  }
+  TEAM_ = teamFrom_(raw);
+  TEAM_.key = key; TEAM_.fromTab = !!sh;
+  applyLayout_(TEAM_.deckRows);
+  return TEAM_;
+}
+
+/** Fills the blanks and checks the values (pure, so it can be tested). */
+function teamFrom_(raw) {
+  function v(k) { return String(raw[k] == null ? '' : raw[k]).trim(); }
+  var team = v('team'), pre = team ? team + ' ' : '';
+  var color = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v('color')) ? v('color') : TEAM_COLOR_DEFAULT;
+  var decks = parseInt(v('deckRows'), 10);
+  var mins = v('reportMinutes') === '' ? null : Number(v('reportMinutes'));
+  return {
+    team: team,
+    appName: v('appName') || pre + 'F&B Scheduler',
+    staffTitle: v('staffTitle') || pre + 'Food & Beverage',
+    menuName: v('menuName') || pre + 'Scheduler',
+    staffTab: pre + 'Staff',
+    manager: v('manager'),
+    color: color,
+    timeZone: v('timeZone'),
+    reportMinutes: mins !== null && isFinite(mins) && mins >= 0 && mins <= 600 ? mins : null,
+    deckRows: decks >= 1 && decks <= 12 ? decks : TEAM_DECK_ROWS_DEFAULT
+  };
+}
+
+/** Schedule rows follow the number of party deck rows: decks from row 6, then open spots, a header row, staff.
+ *  3 deck rows (the RedHawks sheet) = decks 6-8, open spots 9, staff from 11. */
+function applyLayout_(deckRows) {
+  CFG.SCHED_DECK_ROWS = [];
+  for (var k = 0; k < deckRows; k++) CFG.SCHED_DECK_ROWS.push(6 + k);
+  CFG.SCHED_OPEN_ROW = 6 + deckRows;
+  CFG.SCHED_FIRST_STAFF_ROW = 8 + deckRows;
+}
+
+/** Settings for the web page: only what the page shows. */
+function teamPublic_(t) {
+  return { team: t.team, appName: t.appName, staffTitle: t.staffTitle, menuName: t.menuName, manager: t.manager, color: t.color };
+}
+
+/** Settings for a message: never throws (falls back to the RedHawks values if the sheet can't be read). */
+function teamSafe_() {
+  if (TEAM_) return TEAM_;
+  try { return team_(ss_()); } catch (e) { return teamFrom_({ team: 'RedHawks', manager: 'Will' }); }
+}
+
+/** "Will", or "your manager" when no name is set. */
+function managerWord_() { return teamSafe_().manager || 'your manager'; }
+
+function tz_(ss) {
+  var t = team_(ss);
+  return t.timeZone || (ss.getSpreadsheetTimeZone && ss.getSpreadsheetTimeZone()) || 'America/Chicago';
+}
+
+/** First pitch "7:05 PM" (or "19:05") minus `minutes` -> "5:05 PM". '' when the time can't be read. */
+function reportFor_(pitch, minutes) {
+  var m = String(pitch || '').trim().match(/^(\d{1,2}):(\d\d)(?::\d\d)?\s*([ap])?\.?m?\.?$/i);
+  if (!m || minutes == null) return '';
+  var h = m[3] ? Number(m[1]) % 12 + (m[3].toLowerCase() === 'p' ? 12 : 0) : Number(m[1]);
+  if (h > 23 || Number(m[2]) > 59) return '';
+  var t = ((h * 60 + Number(m[2]) - minutes) % 1440 + 1440) % 1440;
+  var hh = Math.floor(t / 60), mm = t % 60;
+  return (hh % 12 || 12) + ':' + (mm < 10 ? '0' : '') + mm + ' ' + (hh < 12 ? 'AM' : 'PM');
+}
+
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('RedHawks Scheduler')
+  SpreadsheetApp.getUi().createMenu(team_().menuName)
     .addItem('Auto-fill selected game(s)', 'menuAutoFillSelected')
     .addItem('Auto-fill all games', 'menuAutoFillAll')
     .addSeparator()
@@ -43,6 +153,7 @@ function onOpen() {
     .addItem('Rows are lined up: clear the warning', 'menuResetLayout')
     .addSeparator()
     .addItem('Start a new season (saves a copy first)', 'menuNewSeason')
+    .addItem('Set up this sheet for a new team', 'menuSetupTeam')
     .addToUi();
 }
 
@@ -448,7 +559,11 @@ function calloutCounts_(model) {
 
 // If you copy this sheet, the copy's script finds its own sheet automatically.
 var SHEET_ID = '1g__pB_WyjE1m87DZCNbBPAfpec0wlyEHbABRBUwLDFE';
-function ss_() { return SpreadsheetApp.getActive() || SpreadsheetApp.openById(SHEET_ID); }
+function ss_() {
+  var ss = SpreadsheetApp.getActive() || SpreadsheetApp.openById(SHEET_ID);
+  team_(ss);   // reads the Settings tab once, so CFG has the right Schedule rows before anything else
+  return ss;
+}
 
 function load_() {
   var ss = ss_();
@@ -478,6 +593,8 @@ function load_() {
   var gamesSh = ss.getSheetByName('Games');
   var nGames = Math.max(0, lastRowIn_(gamesSh, 1) - 1);
   var gameRows = nGames ? gamesSh.getRange(2, 1, nGames, 4).getDisplayValues() : [];
+  var team = team_(ss);
+  if (team.reportMinutes !== null) gameRows.forEach(function (r) { if (!String(r[2]).trim()) r[2] = reportFor_(r[1], team.reportMinutes); });
   var labels = gameRows.map(function (r) { return String(r[0]).replace(/\/\d{4}$/, ''); });
   var sched = ss.getSheetByName('Schedule');
   var avail = ss.getSheetByName('Availability');
@@ -490,6 +607,10 @@ function load_() {
   deckRows.forEach(function (r) { if (String(r[0]).trim()) decks[String(r[0]).trim().toLowerCase()] = r.slice(1); });
 
   var now = new Date();
+  if (team.timeZone) {   // "today" in the team's time zone, not the script's
+    var ymd = Utilities.formatDate(now, team.timeZone, 'yyyy-MM-dd').split('-');
+    now = new Date(Number(ymd[0]), Number(ymd[1]) - 1, Number(ymd[2]));
+  }
   var model = { staff: staff, spots: spots, grid: grid, avail: av, decks: decks, labels: labels, nGames: nGames, gameRows: gameRows,
     grid0: grid.map(function (row) { return row.slice(); }),     // the grid as read, so a save writes only what this action changed
     today: new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() };
@@ -531,7 +652,7 @@ function layoutMsg_(moved) {
   return 'Rows moved on the Staff or Games tab since the app last saw them (' + eg + (moved.length > 3 ? '; ' + (moved.length - 3) + ' more' : '') + '). ' +
     'Schedule and Availability line up with those tabs by position, so shifts and availability would now be on the wrong person or date. ' +
     'Nothing is saved until this is fixed. Undo the sort or delete (Edit > Undo, or File > Version history). ' +
-    'If the rows really are right, choose RedHawks Scheduler > Rows are lined up: clear the warning.';
+    'If the rows really are right, choose ' + teamSafe_().menuName + ' > Rows are lined up: clear the warning.';
 }
 
 /** Compares this load with the remembered layout, and remembers it when nothing moved. */
@@ -557,7 +678,7 @@ function loadForWrite_() {
 /** load_ for the staff page: while rows are out of line it would show someone else's shifts. */
 function loadForStaff_() {
   var m = load_();
-  if (m.moved.length) throw new Error('The schedule is being updated right now. Try again in a little while, or text Will.');
+  if (m.moved.length) throw new Error('The schedule is being updated right now. Try again in a little while, or text ' + managerWord_() + '.');
   return m;
 }
 
@@ -578,16 +699,17 @@ function menuResetLayout() { runSafely_(function () {
  * or inserting one in the middle touches them, so Sheets asks first. Typing phones, spots and shifts
  * elsewhere doesn't. Warnings only: nobody is blocked, and the app (running as Will) isn't affected.
  */
-var PROTECT_DESC = 'RedHawks Scheduler: rows line up by position. Add people and games at the bottom only; don\'t sort or delete rows.';
+// The label starts with the sheet menu's name (Settings tab); older labels are matched by the fixed part.
+var PROTECT_TAIL = ': rows line up by position. Add people and games at the bottom only; don\'t sort or delete rows.';
 var PROTECT_RANGES = [['Staff', 'A:A'], ['Games', 'A:A'], ['Schedule', 'A:C'], ['Availability', 'A:C']];
 
 function menuProtectRows() { runSafely_(function () {
-  var ss = ss_(), done = [];
+  var ss = ss_(), done = [], desc = team_(ss).menuName + PROTECT_TAIL;
   PROTECT_RANGES.forEach(function (t) {
     var sh = ss.getSheetByName(t[0]);
     if (!sh) return;
-    sh.getProtections(SpreadsheetApp.ProtectionType.RANGE).forEach(function (p) { if (p.getDescription() === PROTECT_DESC) p.remove(); });
-    sh.getRange(t[1]).protect().setDescription(PROTECT_DESC).setWarningOnly(true);
+    sh.getProtections(SpreadsheetApp.ProtectionType.RANGE).forEach(function (p) { var d = String(p.getDescription() || ''); if (d.length >= PROTECT_TAIL.length && d.slice(-PROTECT_TAIL.length) === PROTECT_TAIL) p.remove(); });
+    sh.getRange(t[1]).protect().setDescription(desc).setWarningOnly(true);
     done.push(t[0] + ' ' + t[1]);
   });
   SpreadsheetApp.getUi().alert('Edit warnings are on',
@@ -677,7 +799,7 @@ function autoFill_(m, gs) {
   placed -= saved.skipped;
   ss_().toast(placed + ' shifts placed across ' + gs.length + ' game(s). ' +
     (saved.skipped ? saved.skipped + ' cell(s) were changed by someone else while this ran and were left as they set them. ' : '') +
-    (openGames ? openGames + ' game(s) still have open spots (see row 9).' : 'Every spot is filled.'), 'Auto-fill', 8);
+    (openGames ? openGames + ' game(s) still have open spots (see row ' + CFG.SCHED_OPEN_ROW + ').' : 'Every spot is filled.'), 'Auto-fill', 8);
 }
 
 function menuClearSelected() { runSafely_(function () {
@@ -774,6 +896,12 @@ function menuCheckProblems() { runSafely_(function () {
 
 function menuSyncRows() { runSafely_(function () {
   var ss = ss_();
+  var n = syncRows_(ss);
+  ss.toast('Schedule and Availability now have a row for each of the ' + n + ' staff. Add new people at the bottom of Staff so existing rows stay lined up.', 'Rows', 8);
+}); }
+
+/** Columns A-C of Schedule and Availability follow the Staff tab row by row. Returns how many staff. */
+function syncRows_(ss) {
   var n = lastRowIn_(ss.getSheetByName('Staff'), 1) - 1;
   var sched = ss.getSheetByName('Schedule'), avail = ss.getSheetByName('Availability');
   for (var k = 0; k < n; k++) {
@@ -781,8 +909,106 @@ function menuSyncRows() { runSafely_(function () {
     sched.getRange(CFG.SCHED_FIRST_STAFF_ROW + k, 1, 1, 3).setFormulas([['=Staff!B' + sr, '=Staff!A' + sr, '=Staff!C' + sr]]);
     avail.getRange(CFG.AVAIL_FIRST_ROW + k, 1, 1, 3).setFormulas([['=Staff!A' + sr, '=Staff!B' + sr, '=Staff!C' + sr]]);
   }
-  ss.toast('Schedule and Availability now have a row for each of the ' + n + ' staff. Add new people at the bottom of Staff so existing rows stay lined up.', 'Rows', 8);
+  return Math.max(0, n);
+}
+
+/* ---------- setting up a new team's sheet ----------
+ * For a team starting from a blank Google Sheet. Run it twice from the sheet menu:
+ *   1st run: adds the Settings, Staff, Spots and Games tabs (with their headings).
+ *   Fill those in, then
+ *   2nd run: builds Schedule and Availability from them (dates across the top, party deck rows,
+ *            one row per person).
+ * It only ever adds tabs that are missing. A tab that exists is never changed, so running it on
+ * the RedHawks sheet only adds a Settings tab holding the RedHawks values.
+ */
+var TAB_HEADINGS = {
+  Staff: ['Name', 'Group', 'Home spot', 'Locked to home spot', 'Can work', "Won't work", 'Prefers', 'Phone', 'Email', 'Notes', 'Former staff'],
+  Spots: ['Spot', 'Area', 'Role needed', 'Staff needed', 'When', 'Also called'],
+  Games: ['Date', 'First pitch', 'Staff report', 'Opponent / promotion']
+};
+
+function menuSetupTeam() { runSafely_(function () {
+  var ui = SpreadsheetApp.getUi();
+  var ss = ss_();
+  var lines = withLock_(function () { return setupTeam_(ss); });
+  ui.alert(team_(ss).menuName + ': set up', lines.join('\n\n'), ui.ButtonSet.OK);
 }); }
+
+/** Adds whatever tabs are missing. Returns what it did and what to do next, one line each. */
+function setupTeam_(ss) {
+  var out = [];
+  var staffSh = ss.getSheetByName('Staff');
+  var existing = !!(staffSh && lastRowIn_(staffSh, 1) >= 2);   // a sheet already in use (like the RedHawks')
+
+  if (!ss.getSheetByName(SETTINGS_TAB)) {
+    var st = ss.insertSheet(SETTINGS_TAB);
+    var rows = TEAM_SETTINGS.map(function (s) {
+      // in use: write the values it runs on now, so nothing changes. New: only the color and deck rows filled in.
+      var val = existing || s[0] === 'color' || s[0] === 'deckRows' ? s[2] : '';
+      return [s[1], val, s[3]];
+    });
+    st.getRange(1, 1, rows.length + 1, 3).setValues([['Setting', 'Value', 'What it does']].concat(rows));
+    TEAM_ = null;
+    out.push('Added the Settings tab. Fill in your team name, manager name and color there.');
+  }
+  var team = team_(ss);
+  Object.keys(TAB_HEADINGS).forEach(function (name) {
+    if (ss.getSheetByName(name)) return;
+    ss.insertSheet(name).getRange(1, 1, 1, TAB_HEADINGS[name].length).setValues([TAB_HEADINGS[name]]);
+    out.push('Added the ' + name + ' tab.');
+  });
+  if (ss.getSheetByName('Schedule') && ss.getSheetByName('Availability')) {
+    if (!out.length) out.push('Nothing to add: every tab is already here.');
+    return out;
+  }
+
+  var nStaff = Math.max(0, lastRowIn_(ss.getSheetByName('Staff'), 1) - 1);
+  var nGames = Math.max(0, lastRowIn_(ss.getSheetByName('Games'), 1) - 1);
+  var spotSh = ss.getSheetByName('Spots'), nSpots = Math.max(0, lastRowIn_(spotSh, 1) - 1);
+  var decks = (nSpots ? spotSh.getRange(2, 1, nSpots, 5).getDisplayValues() : [])
+    .filter(function (r) { return String(r[0]).trim() && /deck/i.test(String(r[4])); }).map(function (r) { return String(r[0]).trim(); });
+  if (!nStaff || !nGames || !nSpots) {
+    out.push('Next: fill in Settings, then Spots (one row per stand; "Party deck" in When for decks), Staff (one row per person) and Games ' +
+      '(Date like Fri 5/7/2027 | First pitch | Staff report | Opponent / promotion). Then run "Set up this sheet for a new team" again ' +
+      'to build the Schedule and Availability tabs.');
+    return out;
+  }
+  if (decks.length > team.deckRows) {
+    out.push('Spots lists ' + decks.length + ' party decks, but Settings says ' + team.deckRows + ' party deck rows. Change "Party deck rows on Schedule" to ' +
+      decks.length + ', then run this again. Schedule and Availability were not made yet.');
+    return out;
+  }
+
+  var games = ss.getSheetByName('Games').getRange(2, 1, nGames, 4).getDisplayValues();
+  var heads = games.map(function (r) { return gameHeader_(r, team.reportMinutes); });
+  var labels = heads.map(function (h) { return h.date; });
+  if (!ss.getSheetByName('Schedule')) {
+    var sched = ss.insertSheet('Schedule');
+    var top = [[team.appName, '', 'Date'], ['', '', 'Day'], ['', '', 'First pitch'], ['', '', 'Staff report'], ['', '', 'Opponent / promo']];
+    sched.getRange(1, 1, 5, 3).setValues(top);
+    setIfNoFormula_(sched, 1, heads.map(function (h) { return [h.date, h.day, h.pitch, h.report, h.promo]; }));
+    var deckRows = CFG.SCHED_DECK_ROWS.map(function (r, k) {
+      return ['', k === 0 ? 'Party decks' : k === 1 ? '(type the group name' : k === 2 ? 'when a deck sells)' : '', decks[k] || ''];
+    });
+    sched.getRange(CFG.SCHED_DECK_ROWS[0], 1, deckRows.length, 3).setValues(deckRows);
+    sched.getRange(CFG.SCHED_OPEN_ROW, 3).setValue('Open spots');
+    sched.getRange(CFG.SCHED_FIRST_STAFF_ROW - 1, 1, 1, 3 + labels.length).setValues([['Group', 'Name', 'Home spot'].concat(labels)]);
+    out.push('Added the Schedule tab: dates across the top, ' + team.deckRows + ' party deck row(s) from row ' + CFG.SCHED_DECK_ROWS[0] +
+      ', open spots on row ' + CFG.SCHED_OPEN_ROW + ', staff from row ' + CFG.SCHED_FIRST_STAFF_ROW + '.');
+  }
+  if (!ss.getSheetByName('Availability')) {
+    ss.insertSheet('Availability').getRange(1, 1, 1, 3 + labels.length).setValues([['Name', 'Group', 'Home spot'].concat(labels)]);
+    out.push('Added the Availability tab.');
+  }
+  syncRows_(ss);
+  var m = load_();
+  var open = [];
+  for (var g = 0; g < m.nGames; g++) { var o = openSpots_(m, g); open.push(o.length ? o.length + ' open: ' + o.join(', ') : 'All filled'); }
+  if (open.length) ss.getSheetByName('Schedule').getRange(CFG.SCHED_OPEN_ROW, CFG.FIRST_GAME_COL, 1, open.length).setValues([open]);
+  out.push('Next: choose "Set admin PIN for the web app", publish the web app (see SETUP.md), and send staff the staff link or ' +
+    '"Create availability form". Add new people at the bottom of Staff, then run "Add rows for new staff".');
+  return out;
+}
 
 /* ---------- new season ----------
  * Schedule and Availability line up with Games by position (column D = first game on Games).
@@ -847,9 +1073,10 @@ function checkNewGames_(rows, oldDates) {
 }
 
 /** Schedule header (rows 1-5) and Availability header (row 1) for one Games row. */
-function gameHeader_(row) {
+function gameHeader_(row, reportMinutes) {
   var g = gameDate_(row[0]);
-  return { date: g ? g.md : String(row[0]), day: g ? g.day : '', pitch: row[1], report: row[2], promo: row[3] };
+  var report = String(row[2] == null ? '' : row[2]).trim() === '' && reportMinutes != null ? reportFor_(row[1], reportMinutes) : row[2];
+  return { date: g ? g.md : String(row[0]), day: g ? g.day : '', pitch: row[1], report: report, promo: row[3] };
 }
 
 function menuNewSeason() { runSafely_(function () {
@@ -896,7 +1123,7 @@ function newGamesRows_(sh) {
   var last = lastRowIn_(sh, 1);
   if (!last) return [];
   var rng = sh.getRange(1, 1, last, 4), vals = rng.getValues(), shown = rng.getDisplayValues();
-  var tz = (ss_().getSpreadsheetTimeZone && ss_().getSpreadsheetTimeZone()) || 'America/Chicago';
+  var tz = tz_(ss_());
   return shown.map(function (row, k) {
     var v = vals[k][0];
     if (Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v) && !gameDate_(row[0])) {
@@ -908,12 +1135,12 @@ function newGamesRows_(sh) {
 
 /** Does the work after the manager confirmed. Throws, with nothing cleared, if the copy isn't right. */
 function startNewSeason_(ss, oldLabel, chk) {
-  var tz = (ss.getSpreadsheetTimeZone && ss.getSpreadsheetTimeZone()) || 'America/Chicago';
+  var tz = tz_(ss);
   var today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
   var tabs = ss.getSheets().filter(function (sh) { return sh.getName() !== NEW_GAMES_TAB; });
 
   // 1. copy every tab, frozen as values (no formulas pointing back here), then check it
-  var arch = SpreadsheetApp.create('RedHawks F&B Scheduler - ' + oldLabel + ' season (saved ' + today + ')');
+  var arch = SpreadsheetApp.create(team_(ss).appName + ' - ' + oldLabel + ' season (saved ' + today + ')');
   var blank = arch.getSheets()[0];
   blank.setName('(empty ' + new Date().getTime() + ')');   // so a tab called Sheet1 can still be copied
   tabs.forEach(function (sh) {
@@ -944,7 +1171,8 @@ function startNewSeason_(ss, oldLabel, chk) {
   if (games.getMaxRows() > 1) games.getRange(2, 1, games.getMaxRows() - 1, Math.max(4, games.getLastColumn())).clearContent();
   if (games.getMaxRows() < chk.rows.length + 1) games.insertRowsAfter(games.getMaxRows(), chk.rows.length + 1 - games.getMaxRows());
   games.getRange(2, 1, chk.rows.length, 4).setValues(chk.rows);
-  var heads = chk.rows.map(gameHeader_);
+  var mins = team_(ss).reportMinutes;
+  var heads = chk.rows.map(function (r) { return gameHeader_(r, mins); });
   setIfNoFormula_(sched, 1, heads.map(function (h) { return [h.date, h.day, h.pitch, h.report, h.promo]; }));
   setIfNoFormula_(avail, 1, heads.map(function (h) { return [h.date]; }));
 
@@ -1005,7 +1233,7 @@ function setIfNoFormula_(sh, row, perGame) {
 function menuCreateForm() { runSafely_(function () {
   var m = load_();
   var ss = ss_();
-  var form = FormApp.create('RedHawks Food & Beverage: Season Availability');
+  var form = FormApp.create(team_(ss).staffTitle + ': Season Availability');
   form.setDescription('Pick every home game you can work. You can submit again later, and your newest answers replace the old ones.');
   form.addListItem().setTitle('Your name').setChoiceValues(m.staff.filter(function (p) { return !p.former; }).map(function (p) { return p.name; })).setRequired(true);
   form.addCheckboxItem().setTitle('Which home games can you work?').setChoiceValues(gameChoices_(m)).setRequired(true);
@@ -1063,7 +1291,11 @@ function runSafely_(fn) {
   // doesn't end in _, so a menu action called from the web page must stop before it changes anything.
   // getUi() throws when there is no sheet open, which does exactly that.
   var ui = SpreadsheetApp.getUi();
-  try { fn(); } catch (e) { ui.alert('RedHawks Scheduler', e.message, ui.ButtonSet.OK); }
+  try { fn(); } catch (e) {
+    var title = 'Scheduler';
+    try { title = team_().menuName; } catch (x) { /* settings unreadable: plain title */ }
+    ui.alert(title, e.message, ui.ButtonSet.OK);
+  }
 }
 
 
@@ -1078,8 +1310,10 @@ function doGet(e) {
   var t = HtmlService.createTemplateFromFile('App');
   t.mode = (e && e.parameter && e.parameter.page === 'staff') ? 'staff' : 'admin';
   t.appUrl = ScriptApp.getService().getUrl();
+  var team = team_(ss_());
+  t.team = teamPublic_(team);
   return t.evaluate()
-    .setTitle(t.mode === 'staff' ? 'RedHawks Staff' : 'RedHawks Scheduler')
+    .setTitle(t.mode === 'staff' ? team.staffTab : team.menuName)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
@@ -1103,7 +1337,7 @@ var ADMIN_MAX_TRIES = 10, ADMIN_TRIES_KEY = 'tries:manager-pin';
 function checkPin_(pin) {
   // No built-in default: until Will picks a PIN in the sheet, the manager screens stay closed.
   var real = PropertiesService.getScriptProperties().getProperty('ADMIN_PIN');
-  if (!real) throw new Error('The manager screens are closed until a PIN is set. In the sheet, choose RedHawks Scheduler > Set admin PIN for the web app.');
+  if (!real) throw new Error('The manager screens are closed until a PIN is set. In the sheet, choose ' + teamSafe_().menuName + ' > Set admin PIN for the web app.');
   checkTries_(ADMIN_TRIES_KEY, String(pin) === real, ADMIN_MAX_TRIES,
     'Too many wrong PINs, so the manager screens are closed for 15 minutes. To open them now, choose Set admin PIN for the web app in the sheet.',
     function () { return 'Wrong PIN.'; });
@@ -1149,9 +1383,7 @@ function writeOpen_(m, g) {
 }
 
 function snapshot_(m) {
-  var areas = {};
-  var spotRows = ss_().getSheetByName('Spots').getRange(2, 1, m.spots.length, 2).getDisplayValues();
-  spotRows.forEach(function (r) { areas[String(r[0]).trim().toLowerCase()] = r[1]; });
+  var areas = spotAreas_(ss_());
   return {
     games: m.gameRows.map(function (r, g) {
       return { label: m.labels[g], date: r[0], pitch: r[1], report: r[2], promo: r[3] };
@@ -1224,7 +1456,7 @@ function logCallout_(m, i, g, spot, reason, how) {
     sh = ss.insertSheet(CALLOUTS_TAB);
     sh.getRange(1, 1, 1, 6).setValues([['Logged at', 'Game', 'Name', 'Was working', 'Reason', 'Logged from']]);
   }
-  var tz = (ss.getSpreadsheetTimeZone && ss.getSpreadsheetTimeZone()) || 'America/Chicago';
+  var tz = tz_(ss);
   var game = (m.gameRows[g] && m.gameRows[g][0]) || m.labels[g] || '';
   sh.getRange(lastRowIn_(sh, 1) + 1, 1, 1, 6).setValues([[Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm'),
     "'" + game, m.staff[i].name, spot || '', reason, how]]);
@@ -1293,6 +1525,77 @@ function apiSetDeck(pin, deckName, g, text, who) { checkPin_(pin); return withLo
   return snapshot_(m);
 }); }
 
+/* ---------- crew sheet: one game on paper ----------
+ * A backup for game day in case the web app or the ballpark's internet is down: print it (or save the
+ * PDF) the day before. Each stand, who works it, their role and report time, and open spots to write in.
+ * Phone numbers are left off unless asked for, since the paper sits at the stands where anyone can read it.
+ */
+
+/** "Start 7:30", "at 5:15 pm", "6pm" -> "7:30" / "5:15 PM" / "6 PM". '' when the note holds no start time. */
+function noteTime_(note) {
+  // A time at the start ("5:30", "6pm"), or after a start word anywhere ("Kona start 6:30").
+  var t = String(note || '').trim().match(/(?:^|\b(start(?:s|ing)?|at|arriv\w*|show up)\s*(?:at\s*)?)(\d{1,2})(?::(\d\d))?\s*(am|pm)?(?![\w:])/i);
+  if (!t) return '';
+  t = t.slice(1); var word = t.shift();
+  if (!word && !t[1] && !t[2]) return '';                  // a bare number ("2 hrs") is not a time
+  if (Number(t[0]) > 23 || (t[1] && Number(t[1]) > 59)) return '';
+  return t[0] + (t[1] ? ':' + t[1] : '') + (t[2] ? ' ' + t[2].toUpperCase() : '');
+}
+
+/** { spot name (lower): area } from the Spots tab's Area column. */
+function spotAreas_(ss) {
+  var sh = ss.getSheetByName('Spots'), last = lastRowIn_(sh, 1), out = {};
+  if (last >= 2) sh.getRange(2, 1, last - 1, 2).getDisplayValues().forEach(function (r) {
+    var k = String(r[0]).trim().toLowerCase(); if (k && !(k in out)) out[k] = String(r[1]).trim();
+  });
+  return out;
+}
+
+/**
+ * The crew sheet for game g: { label, date, pitch, report, promo, phones, seats, open,
+ *   areas: [{ area, spots: [{ name, role, need, open, people: [{ name, asked, note, report, phone }] }] }],
+ *   elsewhere: [{ name, where, asked, note, report, phone }],   // working this game, not in a needed spot
+ *   unsold: [deck names] }
+ * Areas and spots keep the Spots tab's order; people keep the Staff tab's order.
+ */
+function crewSheet_(m, g, areaOf, withPhones) {
+  var r = m.gameRows[g] || [], report = String(r[2] || '');
+  var out = { label: m.labels[g], date: String(r[0] || ''), pitch: String(r[1] || ''), report: report, promo: String(r[3] || ''),
+    phones: !!withPhones, seats: 0, open: 0, areas: [], elsewhere: [], unsold: [] };
+  function person(i, c, where) {
+    var p = { name: m.staff[i].name, asked: !!c.a, note: c.n || '', report: noteTime_(c.n) || report, phone: withPhones ? String(m.staff[i].phone || '') : '' };
+    if (where != null) p.where = where;
+    return p;
+  }
+  var need = neededSpots_(m, g), placed = {}, byArea = {};
+  need.forEach(function (sp) {
+    var key = sp.name.toLowerCase(), people = [];
+    for (var i = 0; i < m.staff.length; i++) {
+      var c = cellAt_(m, i, g);
+      if (c.w && c.s.toLowerCase() === key) { people.push(person(i, c)); placed[i] = 1; }
+    }
+    var open = Math.max(0, sp.need - people.length), a = (areaOf || {})[key] || 'Other';
+    out.seats += sp.need; out.open += open;
+    if (!byArea[a]) { byArea[a] = { area: a, spots: [] }; out.areas.push(byArea[a]); }
+    byArea[a].spots.push({ name: sp.name, role: sp.role, need: sp.need, open: open, people: people });
+  });
+  for (var i = 0; i < m.staff.length; i++) {
+    var c = cellAt_(m, i, g);
+    if (c.w && !placed[i]) out.elsewhere.push(person(i, c, c.s || String(m.grid[i][g]).trim()));
+  }
+  m.spots.forEach(function (sp) { if (sp.deck && need.indexOf(sp) < 0) out.unsold.push(sp.name); });
+  return out;
+}
+
+/** The crew sheet for game g (see crewSheet_). Reads only. Refused while rows are out of line, since
+ *  the names would land on the wrong spots on paper. */
+function apiCrewSheet(pin, g, withPhones, who) {
+  checkPin_(pin);
+  var m = loadForWrite_();
+  checkTarget_(m, null, g, who);
+  return crewSheet_(m, g, spotAreas_(ss_()), withPhones === true);
+}
+
 function apiProblems(pin) { checkPin_(pin); var m = load_(); return (m.moved.length ? [layoutMsg_(m.moved)] : []).concat(problems_(m, m.labels)); }
 
 /** Saves a person from the Staff screen. f holds only the fields Will changed (home, locked, roles,
@@ -1345,13 +1648,13 @@ function findStaff_(m, name, code) {
     if (!m.staff[i].former && m.staff[i].name.toLowerCase() === String(name).trim().toLowerCase()) {
       var want = last4_(m.staff[i].phone);
       if (want) checkTries_('tries:' + m.staff[i].name.toLowerCase(), want === String(code).trim(), STAFF_MAX_TRIES,
-        'Too many wrong tries. Wait 15 minutes, then try again, or text Will.', function (left) {
-          return 'That does not match the phone number we have for you. ' + left + ' tr' + (left > 1 ? 'ies' : 'y') + ' left. Ask Will to check it.';
+        'Too many wrong tries. Wait 15 minutes, then try again, or text ' + managerWord_() + '.', function (left) {
+          return 'That does not match the phone number we have for you. ' + left + ' tr' + (left > 1 ? 'ies' : 'y') + ' left. Ask ' + managerWord_() + ' to check it.';
         });
       return i;
     }
   }
-  throw new Error('Name not found. Ask Will to add you.');
+  throw new Error('Name not found. Ask ' + managerWord_() + ' to add you.');
 }
 
 /** Counts wrong tries per key in the script cache. Read, check and count happen inside the lock:
@@ -1439,4 +1742,4 @@ function staffChanges_(m, changes) {
   });
 }
 
-/*NODE*/if (typeof module !== 'undefined') module.exports = { layoutMoves_: layoutMoves_, saveGames_: saveGames_, load_: load_, yn_: yn_, checkTarget_: checkTarget_, newGamesRows_: newGamesRows_, autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_, checkPin_: checkPin_, findStaff_: findStaff_, staffChanges_: staffChanges_, moveCandidates_: moveCandidates_, fillSpot_: fillSpot_, staffProblems_: staffProblems_, calloutCounts_: calloutCounts_, closest_: closest_ };
+/*NODE*/if (typeof module !== 'undefined') module.exports = { layoutMoves_: layoutMoves_, saveGames_: saveGames_, load_: load_, yn_: yn_, checkTarget_: checkTarget_, newGamesRows_: newGamesRows_, autoFillGame_: autoFillGame_, candidates_: candidates_, problems_: problems_, seasonCounts_: seasonCounts_, openSpots_: openSpots_, splitList_: splitList_, parseCell_: parseCell_, spotIndex_: spotIndex_, cellAt_: cellAt_, weekday_: weekday_, knownSpots_: knownSpots_, runSafely_: runSafely_, checkPin_: checkPin_, findStaff_: findStaff_, staffChanges_: staffChanges_, moveCandidates_: moveCandidates_, fillSpot_: fillSpot_, staffProblems_: staffProblems_, calloutCounts_: calloutCounts_, closest_: closest_, crewSheet_: crewSheet_, noteTime_: noteTime_, teamFrom_: teamFrom_, reportFor_: reportFor_, gameHeader_: gameHeader_ };
