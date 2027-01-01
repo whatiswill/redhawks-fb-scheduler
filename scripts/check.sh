@@ -23,3 +23,4 @@ node tests/safety.test.js
 node tests/rows.test.js
 node tests/team.test.js
 node tests/crewsheet.test.js
+node tests/season2027.test.js

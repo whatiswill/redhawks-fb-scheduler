@@ -598,6 +598,7 @@ function load_() {
   var labels = gameRows.map(function (r) { return String(r[0]).replace(/\/\d{4}$/, ''); });
   var sched = ss.getSheetByName('Schedule');
   var avail = ss.getSheetByName('Availability');
+  ensureGameCols_(sched, nGames); ensureGameCols_(avail, nGames);
   var n = staff.length;
   var grid = n && nGames ? sched.getRange(CFG.SCHED_FIRST_STAFF_ROW, CFG.FIRST_GAME_COL, n, nGames).getDisplayValues() : [];
   var av = n && nGames ? avail.getRange(CFG.AVAIL_FIRST_ROW, CFG.FIRST_GAME_COL, n, nGames).getDisplayValues()
@@ -615,7 +616,39 @@ function load_() {
     grid0: grid.map(function (row) { return row.slice(); }),     // the grid as read, so a save writes only what this action changed
     today: new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() };
   model.moved = layoutCheck_(model);
+  if (model.gamesChanged && !model.moved.length) {
+    try { fillGameHeaders_(sched, avail, gameRows, team.reportMinutes); } catch (e) { /* headers are a convenience: never block a load */ }
+  }
   return model;
+}
+
+/* ---------- a game added mid-season ----------
+ * A rained-out game made up as a doubleheader is added at the bottom of Games. Schedule and
+ * Availability need a column for it: Sheets refuses to read or write past a tab's last column, so
+ * without one every screen of the app would fail. And the new column needs its date on top.
+ */
+function ensureGameCols_(sh, nGames) {
+  var need = CFG.FIRST_GAME_COL - 1 + nGames;
+  if (sh && sh.getMaxColumns() < need) sh.insertColumnsAfter(sh.getMaxColumns(), need - sh.getMaxColumns());
+}
+
+/** Writes the date, day, times and promo over each game column whose header cells are blank (never over a formula or anything typed). */
+function fillGameHeaders_(sched, avail, gameRows, reportMinutes) {
+  if (!gameRows.length) return;
+  [[sched, 5], [avail, 1]].forEach(function (t) {
+    var rng = t[0].getRange(1, CFG.FIRST_GAME_COL, t[1], gameRows.length);
+    var shown = rng.getDisplayValues(), f = rng.getFormulas(), changed = false;
+    var out = shown.map(function (row, r) {
+      return row.map(function (v, g) {
+        if (f[r][g]) return f[r][g];
+        if (String(v).trim() !== '' || String(shown[0][g]).trim() !== '') return v;   // only columns with no date yet
+        var h = gameHeader_(gameRows[g], reportMinutes), val = [h.date, h.day, h.pitch, h.report, h.promo][r];
+        if (val !== '' && val != null) changed = true;
+        return val == null ? '' : val;
+      });
+    });
+    if (changed) rng.setValues(out);
+  });
 }
 
 /* ---------- rows that moved ----------
@@ -664,6 +697,7 @@ function layoutCheck_(m) {
   try { old = raw ? JSON.parse(raw) : null; } catch (e) { old = null; }
   var moved = old ? layoutMoves_(old, now) : [];
   var text = JSON.stringify(now);
+  m.gamesChanged = !!old && JSON.stringify(old.games || []) !== JSON.stringify(now.games);   // a game added or renamed since the last load
   if (!moved.length && raw !== text) { try { props.setProperty(LAYOUT_KEY, text); } catch (e) { /* too big to keep: skip the check */ } }
   return moved;
 }
