@@ -1019,7 +1019,7 @@ function newGamesRows_(sh) {
   var last = lastRowIn_(sh, 1);
   if (!last) return [];
   var rng = sh.getRange(1, 1, last, 4), vals = rng.getValues(), shown = rng.getDisplayValues();
-  var tz = (ss_().getSpreadsheetTimeZone && ss_().getSpreadsheetTimeZone()) || 'America/Chicago';
+  var tz = tz_(ss_());
   return shown.map(function (row, k) {
     var v = vals[k][0];
     if (Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v) && !gameDate_(row[0])) {
