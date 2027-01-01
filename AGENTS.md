@@ -16,6 +16,8 @@ A staff scheduling tool for the Fargo-Moorhead RedHawks food and beverage depart
 ## Sheet layout the code depends on
 Tabs: Schedule, Availability, Staff, Spots, Games. Rows on Schedule, Availability and Staff line up by position. Column and row positions live in `CFG` at the top of `Code.gs`. If you change the sheet layout, change `CFG` in the same pull request and say so.
 
+Team details (team name, titles, menu name, manager name, color, time zone, report minutes, number of party deck rows) come from the optional Settings tab through `team_()` in `Code.gs`, never from text typed into the code. With no Settings tab the RedHawks values are used. Schedule rows (decks, open spots, first staff row) follow the party deck count: read them from `CFG` only after `ss_()` or `load_()` has run. Don't add new hard-coded team names; `tests/team.test.js` checks a made-up team's pages show neither RedHawks nor Will.
+
 ## Scheduling rules (do not weaken these)
 1. Never place someone on a game they marked N, in a spot they won't work, or in a role they can't do.
 2. Staff locked to their home spot only ever work that spot.
