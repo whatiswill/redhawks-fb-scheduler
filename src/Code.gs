@@ -617,7 +617,12 @@ function load_() {
     grid0: grid.map(function (row) { return row.slice(); }),     // the grid as read, so a save writes only what this action changed
     today: new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() };
   model.moved = layoutCheck_(model);
-  if (model.gamesChanged && !model.moved.length) {
+  // The name columns of Schedule (B) and Availability (A) follow Staff row by row. If they show staff
+  // names on the wrong rows, the grid is out of line with Staff (a wrong "Party deck rows" setting, or
+  // Schedule/Availability sorted): every read and write would be on someone else's row.
+  model.misaligned = n ? misaligned_(staff, sched.getRange(CFG.SCHED_FIRST_STAFF_ROW, 2, n, 1).getDisplayValues(), 'Schedule', CFG.SCHED_FIRST_STAFF_ROW)
+    .concat(misaligned_(staff, avail.getRange(CFG.AVAIL_FIRST_ROW, 1, n, 1).getDisplayValues(), 'Availability', CFG.AVAIL_FIRST_ROW)) : [];
+  if (model.gamesChanged && !model.moved.length && !model.misaligned.length) {
     try { fillGameHeaders_(sched, avail, gameRows, team.reportMinutes); } catch (e) { /* headers are a convenience: never block a load */ }
   }
   return model;
@@ -703,17 +708,43 @@ function layoutCheck_(m) {
   return moved;
 }
 
+/** Rows of a name column that show a staff member's name on someone else's row.
+ *  Blank cells and text that isn't a current staff name (an old name after a rename) are ignored. */
+function misaligned_(staff, col, tab, firstRow) {
+  var names = {}, out = [];
+  staff.forEach(function (p) { if (p.name) names[p.name.toLowerCase()] = 1; });
+  staff.forEach(function (p, i) {
+    var v = String((col[i] || [''])[0] || '').trim();
+    if (v && names[v.toLowerCase()] && v.toLowerCase() !== String(p.name).toLowerCase()) {
+      out.push(tab + ' row ' + (firstRow + i) + ' shows ' + v + ', but that row belongs to ' + (p.name || 'an empty Staff row') + ' (Staff row ' + (i + 2) + ')');
+    }
+  });
+  return out;
+}
+
+/** What's wrong with the row layout, in one message, or '' when it's fine. */
+function rowTrouble_(m) {
+  if (m.moved && m.moved.length) return layoutMsg_(m.moved);
+  if (m.misaligned && m.misaligned.length) {
+    return 'The Schedule or Availability tab is out of line with the Staff tab (' + m.misaligned.slice(0, 2).join('; ') +
+      (m.misaligned.length > 2 ? '; ' + (m.misaligned.length - 2) + ' more' : '') + '). Shifts and availability would be read and saved on the wrong person. ' +
+      'Nothing is saved until this is fixed. If there is a Settings tab, check "Party deck rows on Schedule" matches the Schedule tab. ' +
+      'If Schedule or Availability was sorted or had a row deleted, undo it (Edit > Undo, or File > Version history).';
+  }
+  return '';
+}
+
 /** load_ for anything that saves: refuses while rows are out of line. */
 function loadForWrite_() {
-  var m = load_();
-  if (m.moved.length) throw new Error(layoutMsg_(m.moved));
+  var m = load_(), t = rowTrouble_(m);
+  if (t) throw new Error(t);
   return m;
 }
 
 /** load_ for the staff page: while rows are out of line it would show someone else's shifts. */
 function loadForStaff_() {
   var m = load_();
-  if (m.moved.length) throw new Error('The schedule is being updated right now. Try again in a little while, or text ' + managerWord_() + '.');
+  if (rowTrouble_(m)) throw new Error('The schedule is being updated right now. Try again in a little while, or text ' + managerWord_() + '.');
   return m;
 }
 
@@ -922,7 +953,7 @@ function menuConfirmSelected() { runSafely_(function () { withLock_(function () 
 
 function menuCheckProblems() { runSafely_(function () {
   var m = load_();
-  var p = (m.moved.length ? [layoutMsg_(m.moved)] : []).concat(problems_(m, m.labels));
+  var p = (rowTrouble_(m) ? [rowTrouble_(m)] : []).concat(problems_(m, m.labels));
   var ui = SpreadsheetApp.getUi();
   if (!p.length) { ui.alert('No problems found', 'Nobody is double-booked, scheduled while unavailable, or placed in a no-go spot.', ui.ButtonSet.OK); return; }
   var shown = p.slice(0, 25).join('\n');
@@ -1431,7 +1462,7 @@ function snapshot_(m) {
     grid: m.grid, avail: m.avail, decks: m.decks,
     cells: m.grid.map(function (row, i) { return row.map(function (x, g) { return cellAt_(m, i, g); }); }),
     counts: seasonCounts_(m), callouts: calloutCounts_(m),
-    moved: m.moved && m.moved.length ? layoutMsg_(m.moved) : ''
+    moved: rowTrouble_(m)
   };
 }
 
@@ -1631,7 +1662,7 @@ function apiCrewSheet(pin, g, withPhones, who) {
   return crewSheet_(m, g, spotAreas_(ss_()), withPhones === true);
 }
 
-function apiProblems(pin) { checkPin_(pin); var m = load_(); return (m.moved.length ? [layoutMsg_(m.moved)] : []).concat(problems_(m, m.labels)); }
+function apiProblems(pin) { checkPin_(pin); var m = load_(); return (rowTrouble_(m) ? [rowTrouble_(m)] : []).concat(problems_(m, m.labels)); }
 
 /** Saves a person from the Staff screen. f holds only the fields Will changed (home, locked, roles,
  *  wont, prefers, phone, former), so saving can't undo a no-go spot the person just saved from their
@@ -1670,7 +1701,10 @@ function upcomingShifts_(m, i) {
   var out = [];
   for (var g = 0; g < m.nGames; g++) {
     var c = cellAt_(m, i, g);
-    if (c.w && upcoming_(m, g)) out.push({ g: g, label: m.labels[g], spot: c.s || m.grid[i][g] });
+    // Only games whose date can be read and is today or later: a date the app can't read (like "May 7")
+    // counts as upcoming for warnings, but clearing it could wipe a past shift from the record.
+    var d = m.gameRows && m.gameRows[g] ? gameDate_(m.gameRows[g][0]) : null;
+    if (c.w && d && (!m.today || d.t >= m.today)) out.push({ g: g, label: m.labels[g], spot: c.s || m.grid[i][g] });
   }
   return out;
 }
@@ -1708,7 +1742,10 @@ function menuClearFormer() { runSafely_(function () {
   var opened = [], n = 0;
   withLock_(function () {
     var m2 = loadForWrite_();
-    who.forEach(function (w) { var r = clearUpcoming_(m2, w.i, 'Sheet menu'); n += r.cleared.length; opened = opened.concat(r.opened); });
+    who.forEach(function (w) {
+      var p2 = m2.staff[w.i];                          // still the same person, still marked former, after the question
+      if (!p2 || !p2.former || p2.name !== m.staff[w.i].name) return;
+      var r = clearUpcoming_(m2, w.i, 'Sheet menu'); n += r.cleared.length; opened = opened.concat(r.opened); });
   });
   ui.alert(n + ' shift(s) cleared', 'Now open:\n' + uniq_(opened).join('\n') + '\n\nUse Auto-fill or Find replacement to fill them.', ui.ButtonSet.OK);
 }); }
