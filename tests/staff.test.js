@@ -92,7 +92,8 @@ check(staffErr('pat example ', '0142') === '', 'name match should ignore case an
 // Staff saves send only the games they changed, checked against the game list.
 var gm = { nGames: 3, labels: ['5/7', '5/8', '5/9'] };
 function chErr(c) { try { return JSON.stringify(C.staffChanges_(gm, c)); } catch (e) { return 'ERR ' + e.message; } }
-check(chErr([{ g: 1, label: '5/8', avail: 'N' }]) === '[{"g":1,"avail":"N"}]', 'one change: ' + chErr([{ g: 1, label: '5/8', avail: 'N' }]));
+check(chErr([{ g: 1, label: '5/8', avail: 'N' }]) === '[{"g":1,"avail":"N","from":null}]', 'one change: ' + chErr([{ g: 1, label: '5/8', avail: 'N' }]));
+check(chErr([{ g: 1, label: '5/8', avail: 'N', from: 'y' }]) === '[{"g":1,"avail":"N","from":"Y"}]', 'from should be kept as Y/N: ' + chErr([{ g: 1, label: '5/8', avail: 'N', from: 'y' }]));
 check(chErr([]) === '[]', 'no changes should write nothing');
 check(/out of date/.test(chErr(['Y', 'N', 'Y'])), 'an old page sending the whole season should be refused');
 check(/game list changed/.test(chErr([{ g: 1, label: '5/9', avail: 'Y' }])), 'a save for a game that moved should be refused');
